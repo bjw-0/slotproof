@@ -141,3 +141,70 @@ test('the same exact capacity in all five memory units',()=>{
 test('an early feasible gap cannot hide a later invalid reservation',()=>{
   assert.throws(()=>solve('job blocker 4 5 8B\njob a 15 18 6B\njob b 16 19 4B'),/second 16 by 2 B/);
 });
+
+// Independent certificate audit for horizons too large to enumerate.
+// Recount all jobs at each boundary, without using sweep deltas or spans.
+// An interval [t,end) defeats every start in [t-duration+1,end).
+function auditCertificate({jobs,capacity,from,until,duration,size,best,proof}){
+  const changes=jobs.flatMap(j=>[j.start,j.end]);
+  const load=t=>jobs.reduce((sum,j)=>sum+(j.start<=t && t<j.end?j.size:0n),0n);
+  const last=until-duration;
+  let next=from;
+  for(const {first,through,t,end,deficit} of proof){
+    assert.equal(first,next,'broken prefix');
+    assert.ok(first<=through && through<=last,'illegal start range');
+    assert.ok(from<=t && t<end && end<=until,'invalid witness');
+    assert.ok(t<first+duration && through<end,'missing overlap');
+    assert.ok(deficit>0n,'no shortage');
+    for(const at of [t,...changes.filter(x=>t<x && x<end)]){
+      assert.equal(load(at)+size-capacity,deficit,'incorrect deficit');
+    }
+    next=through+1n;
+  }
+  assert.equal(next,best??last+1n,'incomplete coverage');
+  if(best!==null){
+    assert.ok(from<=best && best<=last,'illegal placement');
+    for(const at of [best,...changes.filter(x=>best<x && x<best+duration)]){
+      assert.ok(load(at)+size<=capacity,'placement conflicts');
+    }
+  }
+}
+
+test('certificates near 10^30 seconds survive translation and exact time dilation',()=>{
+  const origin=10n**30n-10n**25n;
+  for(const scale of [1n,2n**60n+1n,10n**21n]){
+    const clock=n=>origin+scale*BigInt(n);
+    const rows=['gpu 15B 4B',...[[0,6,5],[4,9,1],[7,10,5],[13,17,9]].map(
+      ([a,b,n],i)=>'job j'+i+' '+clock(a)+' '+clock(b)+' '+n+'B')];
+    for(const [d,expected] of [[1,6],[2,10],[3,10],[4,null],[20,null]]){
+      const p=plan([...rows,'ask '+origin+' '+clock(20)+' '+scale*BigInt(d)+' 5B'].join('\n'));
+      assert.equal(p.best,expected===null?null:clock(expected));
+      auditCertificate(p);
+    }
+  }
+});
+
+test('the auditor rejects forged coverage, wrong deficits and an unsafe winner',()=>{
+  const p=solve('job x 0 5 8B');
+  auditCertificate(p);
+  const forge=patch=>({...p,proof:[{...p.proof[0],...patch}]});
+  assert.throws(()=>auditCertificate(forge({first:1n})),/broken prefix/);
+  assert.throws(()=>auditCertificate(forge({deficit:1n})),/incorrect deficit/);
+  assert.throws(()=>auditCertificate(forge({end:6n})),/incorrect deficit/);
+  assert.throws(()=>auditCertificate(forge({t:3n})),/missing overlap/);
+  assert.throws(()=>auditCertificate({...p,best:null}),/incomplete coverage/);
+  assert.throws(()=>auditCertificate({...forge({through:3n}),best:4n}),/placement conflicts/);
+});
+
+test('maximum job count with 10,000 distinct rejection witnesses',()=>{
+  const rows=['gpu 2B 1B','ask 0 10001 1 2B'];
+  for(let t=0;t<10000;t++)rows.push('job j'+t+' '+t+' '+(t+1)+' '+(1+t%2)+'B');
+  const p=plan(rows.join('\n'));
+  assert.equal(p.best,10000n);
+  assert.equal(p.proof.length,10000);
+  for(const [i,w] of p.proof.entries()){
+    assert.equal(w.first,BigInt(i));
+    assert.equal(w.through,w.first);
+    assert.equal(w.deficit,BigInt(1+i%2));
+  }
+});
