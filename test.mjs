@@ -83,3 +83,61 @@ test('independent exhaustive oracle checks minimality and every rejection certif
   }
   assert.equal(cases,17496);
 });
+
+test('overlapping jobs, shifted windows, fractional last pages and all rejected starts',()=>{
+  let state=17411;
+  function pick(n){state=(Math.imul(state,1664525)+1013904223)>>>0;return Math.floor(n*state/4294967296)}
+  for(let i=0;i<5000;i++){
+    const page=2**pick(5), cap=page*(1+pick(10))+pick(page);
+    const begin=1+pick(9),end=begin+1+pick(15),duration=1+pick(end-begin),size=1+pick(cap+page);
+    const use=Array(32).fill(0),lines=['gpu '+cap+'B '+page+'B'];
+    const round=x=>page*Math.ceil(x/page);
+    for(let j=0;j<12;j++){
+      const a=pick(31),b=a+1+pick(32-a),n=1+pick(3*page);
+      if(use.slice(a,b).some(x=>x+round(n)>cap))continue;
+      lines.push('job j'+j+' '+a+' '+b+' '+n+'B');
+      for(let t=a;t<b;t++)use[t]+=round(n);
+    }
+    lines.push('ask '+begin+' '+end+' '+duration+' '+size+'B');
+    const result=plan(lines.join('\n'));
+    const refused=[];
+    let best=null;
+    for(let t=begin;t<=end-duration;t++){
+      if(use.slice(t,t+duration).every(x=>x+round(size)<=cap)){best=BigInt(t);break}
+      refused.push(t);
+    }
+    assert.equal(result.best,best,lines.join('\n'));
+    const covered=[];
+    for(const w of result.proof)for(let t=Number(w.first);t<=Number(w.through);t++){
+      const witness=Math.max(t,Number(w.t));
+      assert.ok(witness<t+duration&&witness<Number(w.end)&&w.deficit>0n);
+      assert.equal(BigInt(use[witness]+round(size)-cap),w.deficit);
+      covered.push(t);
+    }
+    assert.deepEqual(covered,refused);
+  }
+});
+
+test('exact source size, CRLF, comments, tabs and a job after ask',()=>{
+  const prefix='# simulation\r\ngpu\t8B 2B\r\nask 0 10 3 4B\r\njob a 0 2 6B\r\n#';
+  const src=prefix.padEnd(524288,'x');
+  assert.equal(plan(src).best,2n);
+  assert.throws(()=>plan(src+'x'),/Expected text/);
+});
+test('32-byte identifier and 30-digit time are accepted, longer fields are rejected',()=>{
+  const job='job '+'x'.repeat(32)+' 0 1 2B';
+  const request='ask 0 '+'9'.repeat(30)+' 1 1B';
+  assert.equal(plan(base+job+'\n'+request).best,0n);
+  assert.throws(()=>plan(base+job.replace('x','xx')+'\n'+request),/job ID/);
+  assert.throws(()=>plan(base+job+'\n'+request.replace('9','99')),/integer seconds/);
+});
+test('the same exact capacity in all five memory units',()=>{
+  for(const size of ['1TiB','1024GiB','1048576MiB','1073741824KiB','1099511627776B']){
+    const result=plan('gpu '+size+' 1B\nask 0 1 1 1TiB');
+    assert.equal(result.capacity,2n**40n);
+    assert.equal(result.best,0n);
+  }
+});
+test('an early feasible gap cannot hide a later invalid reservation',()=>{
+  assert.throws(()=>solve('job blocker 4 5 8B\njob a 15 18 6B\njob b 16 19 4B'),/second 16 by 2 B/);
+});

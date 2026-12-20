@@ -46,8 +46,20 @@ Sorting dominates at O(n log n) time with O(n) storage. All scheduling arithmeti
 
 The test file loads the embedded engine directly. An independent oracle enumerates all 729 six-second traces over three loads, all six durations and four job sizes. For all 17,496 cases it compares earliest placement with a per-second scan and checks the complete rejected prefix, overlap witnesses and deficits. Other tests cover touching endpoints, rounding, input order, a huge horizon, invalid tokens, out-of-window overload and the 10,000-job cutoff. The oracle is exhaustive only over that finite grid.
 
+A second oracle checks 5,000 seeded ledgers with overlapping jobs, nonzero start times and partial last pages. It scans each possible second and verifies that each rejection certificate covers exactly the rejected starts. Boundary tests include a 524,288-character input, a 32-character job ID, all five binary memory units, and a later overload after an early feasible gap.
+
 Slotproof models one device with fungible pages, fixed sizes and no preemption. It does not predict allocator fragmentation, bandwidth, runtime variation, real GPU state or compute concurrency. The automated suite covers the engine. UI examples were exercised separately in Chromium.
+
+## Optional Lean verification
+
+The JavaScript suite runs independently with the command above. With Lean 4.19.0 installed, run `lean Slotproof.lean` to check three lemmas using the standard library.
+
+- `conflict` constructs the overlapping second for each skipped start.
+- `skip` proves that every integer start in a clipped certificate row fails when the stated interval is overloaded by the request.
+- `earliest` proves minimality given a fitting candidate and a fully rejected prefix.
+
+The proofs assume the load function and interval boundaries are correct. The JavaScript tests independently exercise parsing, event construction and the emitted witnesses. The Lean file does not verify the JavaScript implementation end to end.
 
 ## AI disclosure
 
-OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, and diagnose a test that compared raw input order instead of decisions. No earlier project source or private data was imported.
+OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. No earlier project source or private data was imported.
