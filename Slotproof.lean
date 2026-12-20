@@ -44,4 +44,44 @@ theorem earliest (used : Nat → Nat) (cap size duration first candidate : Nat)
   intro s lo ok
   exact Nat.le_of_not_lt (fun before => excluded s lo before ok)
 
+-- A chain covers [first, stop). Each row starts exactly where the
+-- preceding one stopped. The exclusive end clips to last + 1.
+inductive Chain (used : Nat → Nat) (cap size duration last : Nat) : Nat → Nat → Prop
+  | empty (first : Nat) : Chain used cap size duration last first first
+  | row {first cursor t finish : Nat}
+      (prior : Chain used cap size duration last first cursor)
+      (legal : cursor ≤ last) (advances : cursor < finish)
+      (nonempty : t < finish) (late : t < cursor + duration)
+      (blocked : ∀ u, t ≤ u → u < finish → cap < used u + size) :
+      Chain used cap size duration last first (min (finish - 1) last + 1)
+
+theorem covered {used : Nat → Nat} {cap size duration last first stop : Nat}
+    (positive : 0 < duration) (chain : Chain used cap size duration last first stop) :
+    first ≤ stop ∧ ∀ s, first ≤ s → s < stop → ¬ Fits used cap size duration s := by
+  induction chain with
+  | empty => exact ⟨Nat.le_refl _, by intros; omega⟩
+  | @row cursor t finish prior legal advances nonempty late blocked ih =>
+    obtain ⟨ordered, rejected⟩ := ih
+    refine ⟨by omega, ?_⟩
+    intro s lo hi
+    by_cases h : s < cursor
+    · exact rejected s lo h
+    · exact (skip used cap size duration cursor t finish last s positive nonempty
+        late blocked (by omega) (by omega)).2
+
+theorem certifiedStart {used : Nat → Nat} {cap size duration last first candidate : Nat}
+    (positive : 0 < duration) (chain : Chain used cap size duration last first candidate)
+    (legal : candidate ≤ last) (fits : Fits used cap size duration candidate) :
+    first ≤ candidate ∧ candidate ≤ last ∧ Fits used cap size duration candidate ∧
+    ∀ s, first ≤ s → Fits used cap size duration s → candidate ≤ s := by
+  obtain ⟨ordered, rejected⟩ := covered positive chain
+  exact ⟨ordered, legal, fits,
+    (earliest used cap size duration first candidate ordered fits rejected).2.2⟩
+
+theorem exhausted {used : Nat → Nat} {cap size duration last first : Nat}
+    (positive : 0 < duration) (chain : Chain used cap size duration last first (last + 1)) :
+    ∀ s, first ≤ s → s ≤ last → ¬ Fits used cap size duration s := by
+  intro s lo hi
+  exact (covered positive chain).2 s lo (by omega)
+
 end Slotproof

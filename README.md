@@ -48,18 +48,23 @@ The test file loads the embedded engine directly. An independent oracle enumerat
 
 A second oracle checks 5,000 seeded ledgers with overlapping jobs, nonzero start times and partial last pages. It scans each possible second and verifies that each rejection certificate covers exactly the rejected starts. Boundary tests include a 524,288-character input, a 32-character job ID, all five binary memory units, and a later overload after an early feasible gap.
 
+For horizons near 10^30 seconds, a separate checker recomputes loads at job boundaries without using the scheduler’s event deltas. Tests deliberately corrupt a certificate to check for gaps, incorrect deficits, missing overlaps and an unsafe winner. A stress case checks 10,000 individual rejections before the first success.
+
 Slotproof models one device with fungible pages, fixed sizes and no preemption. It does not predict allocator fragmentation, bandwidth, runtime variation, real GPU state or compute concurrency. The automated suite covers the engine. UI examples were exercised separately in Chromium.
 
 ## Optional Lean verification
 
-The JavaScript suite runs independently with the command above. With Lean 4.19.0 installed, run `lean Slotproof.lean` to check three lemmas using the standard library.
+The JavaScript suite runs independently with the command above. With Lean 4.19.0 installed, run `lean Slotproof.lean` to check six theorems using the standard library.
 
 - `conflict` constructs the overlapping second for each skipped start.
 - `skip` proves that every integer start in a clipped certificate row fails when the stated interval is overloaded by the request.
 - `earliest` proves minimality given a fitting candidate and a fully rejected prefix.
+- `covered` joins any number of contiguous certificate rows by induction. Each row has to advance the cursor and identify a real blocking interval.
+- `certifiedStart` applies the chain to a legal fitting start and proves that no earlier start works.
+- `exhausted` rules out every legal start when the chain reaches one second past the latest start.
 
 The proofs assume the load function and interval boundaries are correct. The JavaScript tests independently exercise parsing, event construction and the emitted witnesses. The Lean file does not verify the JavaScript implementation end to end.
 
 ## AI disclosure
 
-OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. No earlier project source or private data was imported.
+OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. The same tools helped build the independent certificate checker and chain proofs. No earlier project source or private data was imported.
