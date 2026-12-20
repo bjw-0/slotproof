@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Slotproof · GPU reservation planner</title>
+<script id="engine">
+'use strict';
+// One tick is one second. One page is a user-selected power of two in bytes.
+function requirePlan(condition, reason) {
+  if (!condition) throw new Error(reason);
+}
+function number(token, line, memory = false) {
+  const parts = /^(0|[1-9][0-9]{0,29})(B|KiB|MiB|GiB|TiB)?$/.exec(token);
+  requirePlan(parts && Boolean(parts[2]) === memory, 'Line ' + line +
+    (memory ? ' needs an integer with a binary unit (e.g. 12GiB).' : ' needs unsigned integer seconds.'));
+  const units = {B:1n, KiB:1024n, MiB:1024n**2n, GiB:1024n**3n, TiB:1024n**4n};
+  return BigInt(parts[1]) * (memory ? units[parts[2]] : 1n);
+}
+function parse(source) {
+  requirePlan(typeof source==='string' && source.length<=524288, 'Expected text up to 524288 characters.');
+  const clean = source.replaceAll('\r\n','\n');
+  requirePlan(!/[^\x20-\x7e\n\t]/.test(clean), 'Use ASCII text, tabs, LF or CRLF only.');
+  const jobs = [], ids = new Set();
+  let capacity, page, query;
+  const lines = clean.split('\n');
+  for (let i=0;i<lines.length;i++) {
+    const row=lines[i].trim(), line=i+1;
+    if (!row || row.startsWith('#')) continue;
+    const [tag,...args]=row.split(/[ \t]+/);
+    const check=(ok,msg)=>requirePlan(ok,'Line '+line+' — '+msg);
+    const sec=k=>number(args[k],line);
+    const mem=k=>number(args[k],line,true);
+    if (tag==='gpu') {
+      check(!capacity && args.length===2,'expected one gpu CAPACITY PAGE header');
+      capacity=mem(0); page=mem(1);
+      check(page>0n && (page & (page-1n))===0n,'page size must be a positive power of two');
+      check(capacity>=page,'device must fit at least one page');
+      continue;
+    }
+    check(capacity,'start with gpu CAPACITY PAGE');
+    const allocate=k=>{
+      const bytes=mem(k);
+      check(bytes>0n,'zero allocations are invalid');
+      return ((bytes+page-1n)/page)*page;
+    };
+    if (tag==='job') {
+      check(args.length===4,'expected job ID START END SIZE');
+      const id=args[0];
+      check(/^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/.test(id) && !ids.has(id),'invalid or repeated job ID');
+      check(jobs.length<10000,'maximum 10000 jobs');
+      const start=sec(1), end=sec(2);
+      check(start<end,'end must be after start');
+      jobs.push({id,start,end,size:allocate(3)}); ids.add(id);
+    } else {
+      check(tag==='ask' && !query && args.length===4,'expected one ask FROM UNTIL DURATION SIZE');
+      const from=sec(0), until=sec(1), duration=sec(2);
+      check(duration>0n && from+duration<=until,'request must fit in its time window');
+      query={from,until,duration,size:allocate(3)};
+    }
+  }
+  requirePlan(capacity && query,'Provide both gpu and ask rows.');
+  return {capacity,page,jobs,...query};
+}
+function plan(source) {
+  const p=parse(source);
+  const {capacity,jobs,from,until,duration,size}=p;
+  const changes=new Map([[from,0n],[until,0n]]);
+  const add=(t,n)=>changes.set(t,(changes.get(t)||0n)+n);
+  for (const job of jobs) {
+    add(job.start,job.size); add(job.end,-job.size);
+  }
+  const times=[...changes.keys()].sort((a,b)=>a<b?-1:a>b?1:0);
+  let used=0n, peak=0n, best=null, cursor=from;
+  const spans=[], proof=[];
+  for (let i=0;i<times.length-1;i++) {
+    const t=times[i], end=times[i+1];
+    used+=changes.get(t);
+    if (used>peak) peak=used;
+    requirePlan(used<=capacity,'Existing jobs exceed capacity at second '+t+' by '+(used-capacity)+' B.');
+    if (t<from || t>=until) continue;
+    const deficit=used+size-capacity;
+    spans.push({start:t,end,used,deficit});
+    if (best!==null || deficit<=0n) continue;
+    // A free run ending exactly at a blocker is valid. Otherwise every
+    // remaining integer start before this block ends would overlap it.
+    if (cursor+duration<=t) best=cursor;
+    else {
+      const last=until-duration;
+      const through=end-1n<last?end-1n:last;
+      if(cursor<=through) proof.push({first:cursor,through,t,end,deficit});
+      cursor=end;
+    }
+  }
+  if (best===null && cursor+duration<=until) best=cursor;
+  return {...p,peak,spans,proof,best};
+}
+</script>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;background:#f5f4ee;color:#182f32;font:16px/1.5 system-ui;max-width:1220px;padding:28px 4%}
+header,nav,.legend{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{padding-bottom:18px;border-bottom:1px solid #c7cdc8}
+header strong{font-size:22px;letter-spacing:-1px}
+small,label,.unit{font:bold 12px monospace;letter-spacing:1px;text-transform:uppercase}
+h1{font-size:clamp(32px,5vw,62px);letter-spacing:-.055em;margin:30px 0 5px;line-height:1.08}
+p{margin:8px 0 20px}main{display:grid;grid-template-columns:2fr 3fr;gap:18px;margin:22px 0}
+section{padding:22px;border-radius:18px;min-width:0;border:1px solid #dce0d8;background:white}
+textarea{width:100%;height:232px;resize:vertical;font:15px/1.65 monospace;padding:14px;color:#f3fbe8;
+background:#17373c;border:0;border-radius:10px;margin:15px 0;white-space:pre;overflow:auto}
+button{padding:9px 14px;background:none;border:1px solid #a9b5b5;border-radius:24px;cursor:pointer;color:inherit}
+button:hover,button:focus-visible{background:#e8f5c4}button.primary{background:#d2f679;border:0;font-size:16px;
+font-weight:bold;border-radius:10px;padding:13px;width:100%}
+button.primary:hover{background:#c0e65b}
+h2{font-size:clamp(22px,3vw,36px);letter-spacing:-.04em;margin:7px 0;line-height:1.15}
+h3{font-size:17px;margin:22px 0 8px}summary{cursor:pointer;font-weight:bold}
+canvas{display:block;width:100%;height:168px;background:#f5f5ef;margin:14px 0 4px;border-radius:8px}
+.legend{font-size:13px;justify-content:flex-start;gap:18px}
+.legend i{display:inline-block;width:10px;height:10px;margin-right:5px;border-radius:2px}
+#proof{max-height:255px;overflow:auto;font-size:14px}
+#proof div{border-top:1px solid #dae3da;padding:10px 0}
+#status{color:#156557}#status.bad{color:#a23821}
+#out,details{overflow-wrap:anywhere}details{margin-top:14px;font-size:14px}
+#times{display:flex;justify-content:space-between;font:12px monospace;gap:10px}
+#times span{min-width:0}#times span:last-child{text-align:right}
+code{background:#edf1eb;padding:2px}footer{font-size:13px;color:#516869}
+@media(max-width:800px){main{display:block}section{margin:14px 0;padding:16px}button{padding:8px 10px}}
+</style></head><body>
+<header><strong>▥ &nbsp;Slotproof</strong><small>Single GPU &nbsp; / &nbsp; Offline</small></header>
+<h1>When will this job fit?</h1>
+<p>Find the first available window on a shared GPU. Inspect the memory conflict behind each rejected start.</p>
+<nav aria-label="Examples"><div id="examples"></div><small>Time in seconds · Binary units</small></nav>
+<main><section>
+<label for="input">Reservation ledger</label>
+<textarea id="input" spellcheck="false" autocomplete="off"></textarea>
+<button class="primary" id="run">Check schedule →</button>
+<details open><summary>Ledger format</summary>
+<p><code>gpu capacity page</code><br><code>job name start end memory</code><br>
+<code>ask from until duration memory</code></p>
+Use B, KiB, MiB, GiB or TiB. Allocations round up to a full page. A job ending at 20 frees its memory at 20.
+The request must finish by <em>until</em>.</details>
+</section>
+<section id="out">
+<div aria-live="polite"><small id="status"></small><h2 id="answer"></h2></div>
+<div id="report" hidden>
+<div id="metrics"></div>
+<canvas width="1200" height="336" id="plot" role="img" aria-label="Existing and proposed memory use over time"></canvas>
+<div id="times"><span id="from"></span><span id="until"></span></div>
+<div class="legend"><span><i style="background:#246862"></i>Reserved</span>
+<span><i style="background:#ed774c"></i>Would exceed</span><span><i style="background:#afdb46"></i>New job</span></div>
+<h3>Why no earlier start?</h3><div id="proof"></div>
+<details><summary>Exact intervals and rounded bytes</summary><div id="exact"></div></details>
+</div></section></main>
+<footer>Local calculation only. No jobs are launched. The chart is approximate at subpixel widths. The interval ledger uses exact integers.</footer>
+<script>
+const samples={
+ 'Busy GPU':'gpu 24GiB 2MiB\njob model 0 120 10GiB\njob prefill 0 25 9GiB\njob eval 42 60 8GiB\njob draft 95 115 9GiB\nask 0 120 30 7GiB',
+ 'One byte over':'gpu 8GiB 2MiB\njob cache 0 60 4294967297B\nask 0 60 20 4GiB',
+ 'Exact handoff':'gpu 16GiB 1MiB\njob load 0 10 16GiB\njob next 20 30 16GiB\nask 0 30 10 16GiB'
+};
+const el=id=>document.getElementById(id);
+const text=(id,value)=>{el(id).textContent=value};
+function draw(p){
+  const ctx=el('plot').getContext('2d');
+  const x=t=>Number((t-p.from)*1200000n/(p.until-p.from))/1000;
+  const h=n=>Number(n*336000n/p.capacity)/1000;
+  ctx.clearRect(0,0,1200,336);
+  for(const s of p.spans){
+    const width=x(s.end)-x(s.start), top=336-h(s.used);
+    ctx.fillStyle='#246862'; ctx.fillRect(x(s.start),top,width,h(s.used));
+    if(s.deficit>0n){
+      ctx.fillStyle='#ed774c';ctx.fillRect(x(s.start),0,width,14);
+    }
+    if(p.best!==null){
+      const a=s.start>p.best?s.start:p.best;
+      const b=s.end<p.best+p.duration?s.end:p.best+p.duration;
+      if(b>a){
+        ctx.fillStyle='#afdb46';ctx.fillRect(x(a),top-h(p.size),x(b)-x(a),h(p.size));
+      }
+    }
+  }
+}
+function row(target,msg){
+  const r=document.createElement('div');r.textContent=msg;el(target).append(r);
+}
+function run(){
+  el('report').hidden=true;
+  el('status').className='bad';
+  let p;
+  try{p=plan(el('input').value)}
+  catch(e){text('status','Invalid ledger');text('answer',e.message);return}
+  const ok=p.best!==null;
+  text('status',ok?'Earliest available slot':'Window exhausted');
+  el('status').className=ok?'':'bad';
+  text('answer',ok?p.best+' s → '+(p.best+p.duration)+' s':'No feasible start');
+  text('metrics',p.jobs.length+' existing jobs · '+p.size.toLocaleString('en-US')+' B requested after rounding');
+  for(const key of ['from','until'])text(key,p[key]+' s');
+  text('proof','');text('exact','');
+  if(!p.proof.length)row('proof','The first permitted second already works.');
+  for(const w of p.proof){
+    const range=w.first===w.through?w.first:w.first+'–'+w.through;
+    row('proof','Starts '+range+' s overlap ['+w.t+', '+w.end+'). Short by '+w.deficit.toLocaleString('en-US')+' B.');
+  }
+  for(const s of p.spans)row('exact','['+s.start+', '+s.end+') · '+s.used+' B reserved · '+(p.capacity-s.used)+' B free');
+  draw(p);el('report').hidden=false;
+}
+for(const [name,source] of Object.entries(samples)){
+  const b=document.createElement('button');b.textContent=name;b.style.margin='3px';
+  b.onclick=()=>{el('input').value=source;run()};el('examples').append(b);
+}
+el('run').onclick=run;
+el('input').oninput=()=>{
+  el('report').hidden=true;text('status','Edited');text('answer','Check the updated schedule.');
+};
+el('examples').firstChild.click();
+</script></body></html>

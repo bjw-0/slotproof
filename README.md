@@ -1,0 +1,53 @@
+# Slotproof
+
+**Code Olympics Winter Championship 2026 · Precision · Solo**
+
+When can a new GPU job run without exhausting memory? Slotproof shows the first feasible time and provides a checkable reason for every earlier rejection. All reservations are hypothetical. It runs offline without telemetry, dependencies, models, accounts or GPU access.
+
+## Try it
+
+Download [index.html](index.html) as a raw file and open it in a modern browser with BigInt support. That file is the entire build. Choose one of three examples, or paste a ledger and press **Check schedule**.
+
+Run the suite in a clean checkout with Node.js 22 or 24.
+
+```sh
+node --test test.mjs
+```
+
+## A gap that looks big enough
+
+```text
+gpu 24GiB 2MiB
+job model 0 120 10GiB
+job prefill 0 25 9GiB
+job eval 42 60 8GiB
+job draft 95 115 9GiB
+ask 0 120 30 7GiB
+```
+
+The request needs 30 continuous seconds. Seconds 0–24 are blocked by prefill. The gap from 25 until 42 lasts just 17 seconds, so even a job starting at 25 would hit the next overload. The first valid start is 60. The job finishes at 90 with five seconds to spare before draft starts.
+
+## Input contract
+
+- Use ASCII, one record per line. LF and CRLF work. Spaces and tabs separate fields. Blank lines and whole lines starting with # after trimming are ignored. No inline comments. Input is limited to 524,288 UTF-16 code units before normalization.
+- First record is exactly one **gpu CAPACITY PAGE**. Page size in bytes is a positive power of two no larger than capacity. Each reservation independently rounds up to whole pages. A partial last page cannot hold an allocation.
+- Up to 10,000 **job ID START END SIZE** records. Unique case-sensitive IDs start with an ASCII letter, followed by up to 31 ASCII letters, digits, underscores or hyphens. Start is strictly less than end.
+- Exactly one **ask FROM UNTIL DURATION SIZE** after the header, in any order relative to jobs. Duration is positive and must fit the window. The latest possible finish is UNTIL. Time values are nonnegative whole seconds. Endpoints are half-open, so release and acquisition can share a timestamp.
+- Integers are unsigned decimal, 1–30 digits, without leading zeroes except 0. Memory is a positive integer immediately followed by B, KiB, MiB, GiB or TiB. No fractions, GB, scientific notation or implicit units.
+- A plan with an existing overload anywhere is invalid, even outside the requested window. A well-formed request larger than the GPU returns no feasible start. The exact byte shortfall measures excess over physical capacity after rounding.
+
+## Why the certificate works
+
+Group allocation and release deltas by timestamp, including both bounds of the requested window. Sweep in ascending time. Between successive events usage is constant. Keep the earliest start still under consideration. On encountering a blocking interval [t, e), a candidate finishing by t has already succeeded. Otherwise every remaining start s before e has s + duration > t and s < e. It must overlap the blocker. Report those integer starts, clipped to the latest legal start, with the blocking interval and excess bytes. Advance directly to e. At the end the remaining free suffix either fits or exhausts the search.
+
+Sorting dominates at O(n log n) time with O(n) storage. All scheduling arithmetic uses BigInt. Only the diagram scales to floating-point pixels. Subpixel spans can disappear, so use the interval ledger for exact values.
+
+## Verification and boundaries
+
+The test file loads the embedded engine directly. An independent oracle enumerates all 729 six-second traces over three loads, all six durations and four job sizes. For all 17,496 cases it compares earliest placement with a per-second scan and checks the complete rejected prefix, overlap witnesses and deficits. Other tests cover touching endpoints, rounding, input order, a huge horizon, invalid tokens, out-of-window overload and the 10,000-job cutoff. The oracle is exhaustive only over that finite grid.
+
+Slotproof models one device with fungible pages, fixed sizes and no preemption. It does not predict allocator fragmentation, bandwidth, runtime variation, real GPU state or compute concurrency. The automated suite covers the engine. UI examples were exercised separately in Chromium.
+
+## AI disclosure
+
+OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, and diagnose a test that compared raw input order instead of decisions. No earlier project source or private data was imported.
