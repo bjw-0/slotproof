@@ -640,4 +640,67 @@ theorem decimalSpec (cs : List Nat) :
         rcases eq with ⟨rfl,rfl⟩
         exact ⟨by omega, ⟨by omega, hi⟩, all⟩
 
+-- The standalone checker postpones success until a blocker or the end.
+-- Model its break by returning the candidate immediately at that blocker.
+def gapScan (cap size d limit : Nat) : Nat → Nat → List Span → Option Nat
+  | c, _, [] => if c + d ≤ limit then some c else none
+  | c, a, x :: xs =>
+    if x.load + size > cap then
+      if c + d ≤ a then some c else gapScan cap size d limit x.stop x.stop xs
+    else gapScan cap size d limit c x.stop xs
+
+theorem recordedFit (cap size d c w : Nat) (xs : List Span) :
+    (xs.foldl (advance cap size d) ⟨c, some w⟩).found = some w := by
+  induction xs generalizing c with
+  | nil => rfl
+  | cons x xs ih =>
+    by_cases blocked : x.load + size > cap <;> simp [advance, blocked, ih]
+
+-- The candidate may already fit. The run counter would have recorded it,
+-- whereas gapScan carries it forward over any additional free spans.
+theorem gapInvariant {used : Nat → Nat} {limit a : Nat} {xs : List Span}
+    (cap size d c : Nat) (pos : 0 < d) (trace : Covers used limit a xs) :
+    gapScan cap size d limit c a xs =
+      (xs.foldl (advance cap size d)
+        ⟨c, if c + d ≤ a then some c else none⟩).found := by
+  induction xs generalizing c a with
+  | nil =>
+    change a = limit at trace
+    subst a
+    rfl
+  | cons x xs ih =>
+    rw [Covers] at trace
+    obtain ⟨lt, _, tail⟩ := trace
+    rw [gapScan, List.foldl_cons]
+    by_cases blocked : x.load + size > cap
+    · by_cases done : c + d ≤ a
+      · simp [blocked, done, advance, recordedFit]
+      · have short : ¬ x.stop + d ≤ x.stop := by omega
+        simpa [blocked, done, advance, short] using ih x.stop tail
+    · by_cases done : c + d ≤ a
+      · have kept : c + d ≤ x.stop := by omega
+        simpa [blocked, done, advance, kept] using ih c tail
+      · by_cases fits : c + d ≤ x.stop
+        · have yes : d ≤ x.stop - c := by omega
+          simpa [blocked, done, advance, fits, yes] using ih c tail
+        · have no : ¬ d ≤ x.stop - c := by omega
+          simpa [blocked, done, advance, fits, no] using ih c tail
+
+theorem gapEqualsRuns {used : Nat → Nat} {first limit : Nat} {xs : List Span}
+    (cap size d : Nat) (pos : 0 < d) (trace : Covers used limit first xs) :
+    gapScan cap size d limit first first xs = scanRuns cap size d first xs := by
+  have short : ¬ first + d ≤ first := by omega
+  simpa [short, scanRuns] using gapInvariant cap size d first pos trace
+
+theorem gapOptimal {used : Nat → Nat} {cap size d first limit win extra : Nat}
+    {xs : List Span} (pos : 0 < d) (room : first + d ≤ limit)
+    (trace : Covers used limit first xs)
+    (found : gapScan (cap + extra) size d limit first first xs = some win)
+    (cheaper : 0 < extra → gapScan (cap + extra - 1) size d limit first first xs = none) :
+    first ≤ win ∧ win ≤ limit - d ∧ Fits used (cap + extra) size d win ∧
+    ∀ s b, first ≤ s → s ≤ limit - d → Fits used (cap + b) size d s →
+      extra ≤ b ∧ (extra = b → win ≤ s) := by
+  rw [gapEqualsRuns _ _ _ pos trace] at found cheaper
+  exact checkedOptimal pos room trace found cheaper
+
 end Slotproof

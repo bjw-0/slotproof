@@ -74,7 +74,7 @@ export function reference(text){
 // A blocking interval [a,b) forbids exactly the integer starts [a-d+1,b).
 // Only the union component containing the first legal start matters.
 // Interval starts arrive in ascending order, so a gap can never be filled later.
-function firstGap(rows,ledger,extra){
+export function firstGap(rows,ledger,extra){
   let candidate=ledger.from, a=ledger.from;
   for(const [stop,load] of rows){
     const b=BigInt(stop);

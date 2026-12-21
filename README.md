@@ -71,7 +71,9 @@ Slotproof models one GPU with fixed reservations and whole pages of memory. It a
 
 Run `bash check.sh` from the extracted project on Linux x86-64. See the [setup requirements and individual commands](VERIFICATION.md#run-everything) first. For a quick offline check with Node alone, run `node --test test.mjs certificate.test.mjs`.
 
-The [verification guide](VERIFICATION.md) explains the algorithm, independent checker, intentionally corrupted examples and [36 Lean theorems](Slotproof.lean). The proofs cover mathematical models. Tests connect those models to selected JavaScript executions.
+The [verification guide](VERIFICATION.md) explains the algorithm, independent checker, intentionally corrupted examples and [40 Lean theorems](Slotproof.lean). The proofs cover mathematical models. Tests connect those models to selected JavaScript executions.
+
+To see the tests catch a mistake, run `node slotproof-reduce.mjs --demo`. It changes a tie rule in memory and shrinks the failing schedule from eight jobs to one. The original file stays untouched.
 
 ## Project
 
@@ -79,4 +81,4 @@ Code Olympics Winter Championship 2026 · Precision · Solo
 
 ## AI disclosure
 
-OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. The same tools helped build the independent certificate checker, chain proofs, relaxation tests, minimum-capacity calculation, Lean optimality proofs, independent capacity oracle, start-time inspector, claim verifier, coverage audit, mutation audit and JavaScript-to-Lean checks, counter, interval, queue and decimal proofs, grammar comparisons, browser tests, local runner, certificate export and standalone checker. No earlier project source or private data was imported.
+OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. The same tools helped build the independent certificate checker, chain proofs, relaxation tests, minimum-capacity calculation, Lean optimality proofs, independent capacity oracle, start-time inspector, claim verifier, coverage audit, mutation audit and JavaScript-to-Lean checks, counter, interval, queue and decimal proofs, grammar comparisons, browser tests, local runner, certificate export, standalone checker, scan equivalence proofs and counterexample reducer. No earlier project source or private data was imported.

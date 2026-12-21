@@ -27,9 +27,23 @@ node --test test.mjs
 | `node coverage.mjs` | Runs the suite and checks that V8 recorded both embedded logic scripts, with no unexecuted ranges. |
 | `node --test certificate.test.mjs` | Checks 972 schedules against brute force, malformed and altered certificates, and a 20,000-interval trace. |
 | `node mutations.mjs` | Introduces 10 planner faults and 14 verifier faults in disposable copies. |
-| `node bridge.mjs` | Uses Lean 4.19.0 on PATH to check the theorems and 163 concrete JavaScript results. |
+| `node bridge.mjs` | Uses Lean 4.19.0 on PATH to check the theorems and 235 concrete JavaScript results. |
 
 The HTML file is the source of truth. Tests load the engine and verifier in separate JavaScript contexts. A default Node coverage report can list no files and still show 100%. The coverage audit reads the named scripts directly from V8 data and fails if either is missing. V8 ranges vary by runtime. They exclude browser rendering and do not measure every combination of conditions.
+
+## Reduce a failing schedule
+
+Run `node slotproof-reduce.mjs` to compare 5,000 deterministic schedules with direct enumeration of every legal start. The generator uses one-byte pages, 1–12 reservations and windows of 2–20 seconds. A decision mismatch prints the original and reduced cases and exits with a failure. Supply a different seed and case count with `node slotproof-reduce.mjs 42 10000`.
+
+Run `node slotproof-reduce.mjs --demo` to inject a last-tie-wins error into a disposable in-memory copy. On seed 20261220 the third case shrinks from eight reservations to one.
+
+```text
+gpu 1B 1B
+job j0 1 2 1B
+ask 0 3 1 2B
+```
+
+Starts 0 and 2 both need one extra byte. Start 1 needs two. The altered planner incorrectly chooses 2. The reducer removes groups of jobs, tries single deletions and shrinks numeric fields while preserving the discrepancy class. It checks that no single remaining job can be removed. This establishes local minimality under deletion. It makes no claim about the smallest possible input. The demo passes only after detecting and reproducing the injected discrepancy.
 
 ## Try to fool the verifier
 
@@ -95,7 +109,7 @@ Slotproof models one device with fungible pages, fixed sizes and no preemption. 
 
 ## Optional Lean verification
 
-Run the JavaScript suite independently with `node --test test.mjs certificate.test.mjs`. With Lean 4.19.0 installed, run `lean Slotproof.lean` to check 36 theorems using the standard library.
+Run the JavaScript suite independently with `node --test test.mjs certificate.test.mjs`. With Lean 4.19.0 installed, run `lean Slotproof.lean` to check 40 theorems using the standard library.
 
 - `conflict` constructs the overlapping second for each skipped start.
 - `skip` proves that every integer start in a clipped certificate row fails when the stated interval is overloaded by the request.
@@ -133,6 +147,17 @@ The tests pair 1,200 seeded ledgers with these relaxations whenever the original
 - `emptyQueue`, `expirePrefix`, `trimSuffix`, `expireQueue`, `pushQueue` and `queueMaximum` cover a queue of signed deficits with strictly increasing end times. Every discarded live sample has a retained replacement lasting at least as long with at least its value. Expiring the prefix and trimming the tail on insertion preserve the invariant. The head therefore gives the maximum. A test observes the JavaScript queue at 35,721 windows and compares every retained entry against a backward scan over unequal span widths.
 - `digitsWithinSpec` and `decimalSpec` characterize the decimal recognizer on lists of character codes. It accepts exactly a single zero or a nonzero ASCII digit followed by up to 29 ASCII digits.
 
+### Why the two verifier scans agree
+
+The browser remembers a successful run as soon as it is long enough. The standalone scan delays its decision until the next blocking span or the window end. For instance, if a free run spans [0,2) and [2,5) with duration 3, the counter records 0 at second 5. The standalone scan can carry 0 forward until a later blocker and return the same start.
+
+- `recordedFit` shows that subsequent counter updates preserve a recorded answer.
+- `gapInvariant` relates the candidate carried by the standalone scan to the counter state at each boundary. If the run already fits, the counter remembers its start. Otherwise the answer remains pending.
+- `gapEqualsRuns` proves equality of both modeled scans for a positive duration over a complete, contiguous trace with correct loads.
+- `gapOptimal` transfers the earliest-start and minimum-byte guarantee to the gap scan given a feasible time window, a successful scan, and failure at one byte less for positive increases.
+
+The trace premise matters. The Node checker rebuilds the events and compares every supplied span. Serialization, validation of arbitrary JSON and the actual JavaScript control flow remain subject to executable tests.
+
 ### Connecting the proofs to the program
 
 The planner and verifier share a parser. If both round a request incorrectly, agreement between them gives little protection. Two additional pairs of theorems address shared assumptions.
@@ -140,7 +165,7 @@ The planner and verifier share a parser. If both round a request incorrectly, ag
 - `roundedLe` and `roundedBounds` establish that rounding up gives the smallest sufficient whole-page multiple for any positive page size. JavaScript tests check all 140 power-of-two page sizes expressible by the input grammar.
 - `eventBalance` and `eventLoad` show that arrivals through a timestamp minus releases through it equal the sum of active reservations, including simultaneous releases and arrivals.
 
-The bridge runs the actual JavaScript parser, event builder and verifier counter. Lean checks 29 rounding examples, 20 occupancy examples, two complete interval lists and 112 intermediate counter states. Each state is compared with a fresh Lean scan of its entire prefix. The occupancy examples include tied boundaries and a time shift of 10²⁹ seconds. The bridge passes only decimal integers into the generated examples and removes the temporary file after checking.
+The bridge runs the actual JavaScript parser, event builder, browser counter and standalone gap scan. Lean checks 29 rounding examples, 20 occupancy examples, two complete interval lists, 112 intermediate counter states and 72 standalone scan results. Each state is compared with a fresh Lean scan of its entire prefix. The occupancy examples include tied boundaries and a time shift of 10²⁹ seconds. The bridge passes only decimal integers into the generated examples and removes the temporary file after checking.
 
 The general proofs cover mathematical definitions. The examples connect those definitions to selected program executions. The JavaScript parser, sort, event loop, queue indices, choice of live window and browser still rely on tests. No end-to-end proof of the JavaScript implementation is claimed.
 

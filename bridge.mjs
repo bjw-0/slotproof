@@ -6,6 +6,7 @@ import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import vm from 'node:vm';
+import {firstGap} from './verify.mjs';
 
 const read=name=>readFileSync(new URL(name,import.meta.url),'utf8');
 const engine=read('index.html').split('<script id="engine">')[1].split('</script>')[0];
@@ -56,11 +57,22 @@ const verifier=read('index.html').split('<script id="verifier">')[1].split('</sc
 const advanceRun=vm.runInNewContext(verifier+'\nadvanceRun');
 for(const origin of [0n,10n**29n]){
   for(const capacity of [8n,9n])for(const duration of [1n,3n,5n,12n]){
-    const state={run:origin,found:null}, prefix=[];
+    const state={run:origin,found:null}, prefix=[], rows=[];
     for(const [offset,load] of [[1n,8n],[3n,4n],[4n,5n],[6n,6n],[9n,1n],[11n,0n],[12n,8n]]){
       const end=origin+offset;
       advanceRun(state,end,load+4n,capacity,duration);
       prefix.push('⟨'+nat(end)+', '+nat(load)+'⟩');
+      // The CLI takes decimal-string rows. Recheck every legal prefix,
+      // including fits discovered only after reaching the final boundary.
+      rows.push([nat(end),nat(load)]);
+      if(offset>=duration){
+        const ledger={from:origin,until:end,duration,size:4n,capacity:8n};
+        const gap=firstGap(rows,ledger,capacity-8n);
+        assert.equal(gap,state.found,'standalone and browser scans disagree');
+        checks.push('example : gapScan '+nat(capacity)+' 4 '+nat(duration)+' '+nat(end)+' '+
+          nat(origin)+' '+nat(origin)+' ['+prefix.join(', ')+'] = '+
+          (gap===null?'none':'some '+nat(gap))+' := by decide');
+      }
       const found=state.found===null?'none':'some '+nat(state.found);
       checks.push('example : (['+prefix.join(', ')+'] : List Span).foldl (advance '+
         nat(capacity)+' 4 '+nat(duration)+') ⟨'+nat(origin)+', none⟩ = ⟨'+

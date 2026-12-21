@@ -19,6 +19,8 @@ node grammar.mjs
 node --test certificate.test.mjs
 echo '3/5  Mutation tests'
 node mutations.mjs
+node slotproof-reduce.mjs
+node slotproof-reduce.mjs --demo
 
 echo '4/5  Lean proofs and cross-language examples'
 if ! lean --version 2>/dev/null | grep -q 'version 4\.19\.0,'; then
