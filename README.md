@@ -8,6 +8,8 @@ Use it to plan an evaluation alongside a resident model, check a proposed handof
 
 **[Download the project](https://github.com/bjw-0/slotproof/archive/refs/heads/main.zip)** · [Input format](#input-contract) · [Verify a result](#verify-a-result) · [Algorithms and proofs](VERIFICATION.md)
 
+[Technical guide (PDF, draft)](Slotproof-STE100.pdf) · Five pages covering the scheduling algorithm, worked examples, certificate checks and proof limits.
+
 ## Try it in a minute
 
 Extract the ZIP and open [index.html](index.html) in a modern browser. The **Busy GPU** example runs immediately. No installation, server or account is required.
