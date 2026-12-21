@@ -84,4 +84,25 @@ theorem exhausted {used : Nat → Nat} {cap size duration last first : Nat}
   intro s lo hi
   exact (covered positive chain).2 s lo (by omega)
 
+-- The same start remains feasible when the load or request shrinks,
+-- the duration shortens, or the device expands.
+theorem relax {u v : Nat → Nat} {cap cap' size size' dur dur' s : Nat}
+    (lighter : ∀ t, v t ≤ u t) (room : cap ≤ cap')
+    (smaller : size' ≤ size) (shorter : dur' ≤ dur)
+    (fits : Fits u cap size dur s) : Fits v cap' size' dur' s := by
+  intro t lo hi
+  have old := fits t lo (by omega)
+  have load := lighter t
+  omega
+
+-- Given a checked rejection chain for the relaxed instance, its first
+-- feasible start cannot be later than a known fit of the original.
+theorem noDelay {u v : Nat → Nat} {cap cap' size size' dur dur' first last old new : Nat}
+    (lighter : ∀ t, v t ≤ u t) (room : cap ≤ cap')
+    (smaller : size' ≤ size) (shorter : dur' ≤ dur) (pos : 0 < dur')
+    (orig : Fits u cap size dur old) (lo : first ≤ old)
+    (chain : Chain v cap' size' dur' last first new) : new ≤ old := by
+  have ok := relax lighter room smaller shorter orig
+  exact Nat.le_of_not_lt fun earlier => (covered pos chain).2 old lo earlier ok
+
 end Slotproof

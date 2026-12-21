@@ -208,3 +208,46 @@ test('maximum job count with 10,000 distinct rejection witnesses',()=>{
     assert.equal(w.deficit,BigInt(1+i%2));
   }
 });
+
+// Metamorphic tests pair the same input with a change whose direction
+// is fixed by the Lean relax and noDelay theorems. Keep page size fixed.
+test('relaxing one constraint cannot postpone a feasible start',()=>{
+  let state=9173, feasible=0, moved=0;
+  const pick=n=>{
+    state=(Math.imul(state,1664525)+1013904223)>>>0;
+    return Math.floor(n*state/4294967296);
+  };
+  for(let i=0;i<1200;i++){
+    const page=2**pick(6), cap=page*6+pick(page);
+    const jobs=Array.from({length:6},(_,j)=>{
+      const start=pick(20);
+      return 'job j'+j+' '+start+' '+(start+1+pick(9))+' '+(1+pick(page))+'B';
+    });
+    const duration=2+pick(8), size=2+pick(6*page-1);
+    const run=(c,lines,d,n)=>plan(['gpu '+c+'B '+page+'B',...lines,'ask 1 26 '+d+' '+n+'B'].join('\n'));
+    const original=run(cap,jobs,duration,size);
+    if(original.best===null)continue;
+    feasible++;
+    for(const relaxed of [
+      run(cap+page,jobs,duration,size),run(cap,jobs.slice(1),duration,size),
+      run(cap,jobs,duration,Math.max(1,size-page)),run(cap,jobs,duration-1,size)
+    ]){
+      auditCertificate(relaxed);
+      assert.ok(relaxed.best!==null && relaxed.best<=original.best,'case '+i);
+      if(relaxed.best<original.best)moved++;
+    }
+  }
+  assert.ok(feasible>600 && moved>100,'exercise both stability and strict improvement');
+});
+
+test('splitting a reservation at a touching endpoint preserves occupancy',()=>{
+  for(let cut=1;cut<20;cut++)for(let d=1;d<=12;d++){
+    const run=jobs=>plan('gpu 15B 4B\n'+jobs+'\njob peak 8 10 1B\nask 0 30 '+d+' 4B');
+    const a=run('job x 0 20 7B');
+    const b=run('job x 0 '+cut+' 7B\njob y '+cut+' 20 7B');
+    assert.equal(a.best,b.best);
+    assert.equal(a.peak,b.peak);
+    auditCertificate(a);
+    auditCertificate(b);
+  }
+});

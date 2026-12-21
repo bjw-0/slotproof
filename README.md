@@ -54,7 +54,7 @@ Slotproof models one device with fungible pages, fixed sizes and no preemption. 
 
 ## Optional Lean verification
 
-The JavaScript suite runs independently with the command above. With Lean 4.19.0 installed, run `lean Slotproof.lean` to check six theorems using the standard library.
+The JavaScript suite runs independently with the command above. With Lean 4.19.0 installed, run `lean Slotproof.lean` to check eight theorems using the standard library.
 
 - `conflict` constructs the overlapping second for each skipped start.
 - `skip` proves that every integer start in a clipped certificate row fails when the stated interval is overloaded by the request.
@@ -62,9 +62,13 @@ The JavaScript suite runs independently with the command above. With Lean 4.19.0
 - `covered` joins any number of contiguous certificate rows by induction. Each row has to advance the cursor and identify a real blocking interval.
 - `certifiedStart` applies the chain to a legal fitting start and proves that no earlier start works.
 - `exhausted` rules out every legal start when the chain reaches one second past the latest start.
+- `relax` proves that a feasible start stays feasible when capacity increases, occupancy drops, the rounded request shrinks or its duration shortens.
+- `noDelay` applies that property to a checked rejection chain for the easier problem.
+
+The tests pair 1,200 seeded ledgers with these relaxations whenever the original job fits. They also split reservations at 19 different boundaries across 12 durations. Splitting preserves the answer and peak load even when the certificate has more rows. These checks adapt the idea of pairing executable properties with formal statements from [FVSpec](https://arxiv.org/abs/2606.01008).
 
 The proofs assume the load function and interval boundaries are correct. The JavaScript tests independently exercise parsing, event construction and the emitted witnesses. The Lean file does not verify the JavaScript implementation end to end.
 
 ## AI disclosure
 
-OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. The same tools helped build the independent certificate checker and chain proofs. No earlier project source or private data was imported.
+OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. The same tools helped build the independent certificate checker, chain proofs and relaxation tests. No earlier project source or private data was imported.
