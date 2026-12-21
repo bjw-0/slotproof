@@ -14,6 +14,28 @@ Run the suite in a clean checkout with Node.js 22 or 24.
 node --test test.mjs
 ```
 
+## Try to fool the verifier
+
+Open **Challenge the answer** below the result. The two fields claim the smallest increase in device capacity and the earliest start possible with that increase. Changing them leaves the original schedule intact.
+
+| Example | Start (s) | Extra bytes | What the independent check finds |
+| --- | ---: | ---: | --- |
+| Busy GPU | 25 | 0 | A conflict at second 42 |
+| Busy GPU | 61 | 0 | Second 60 already works |
+| One byte over | 0 | 2097151 | A conflict at second 0 |
+| One byte over | 0 | 2097153 | One byte less works |
+| One byte over | 0 | 2097152 | Verified. No earlier or cheaper solution exists. |
+
+Use **Restore answer** to recheck the original. Values must be unsigned decimal integers with no leading zeros. Start times allow 30 digits. Extra capacity allows 44 digits to accommodate rounded binary units in bytes.
+
+### Why two capacity checks suffice
+
+The verifier shares the ledger parser and its rounding rules. It independently sorts arrivals and releases and merges the two lists, releasing first at ties. It checks the proposed slot while tracking uninterrupted free runs at the proposed capacity and, for positive increases, at one byte less. A smaller device cannot fit anything that fails on a larger one. This proves the minimum without repeating the planner’s maximum queue or searching every possible byte count.
+
+The verifier only receives parsed reservations and the two claimed numbers. It checks the decision, leaving the displayed rejection rows to the certificate tests. It takes O(n log n) time and O(n) memory. The tests load it in isolation without the planner and compare 24,300 claims with per-second enumeration on a four-second grid. They also try the correct increase and one extra byte on each of 600 larger schedules.
+
+For an optional mutation audit, run `node mutations.mjs`. It runs four verifier tests on an unchanged copy and then on ten temporary copies with one deliberate fault each. Examples include swapping release order and dropping the last interval. This measures detection of those ten selected faults only. The script cleans up its temporary directory.
+
 ## A gap that looks big enough
 
 ```text
@@ -68,7 +90,7 @@ Slotproof models one device with fungible pages, fixed sizes and no preemption. 
 
 ## Optional Lean verification
 
-The JavaScript suite runs independently with the command above. With Lean 4.19.0 installed, run `lean Slotproof.lean` to check 15 theorems using the standard library.
+The JavaScript suite runs independently with the command above. With Lean 4.19.0 installed, run `lean Slotproof.lean` to check 16 theorems using the standard library.
 
 - `conflict` constructs the overlapping second for each skipped start.
 - `skip` proves that every integer start in a clipped certificate row fails when the stated interval is overloaded by the request.
@@ -87,10 +109,12 @@ The minimum-capacity proofs add seven results.
 - `minimumCapacity` combines these results. Given legal boundaries covering all allowed starts, no smaller increase works anywhere and no equally cheap start comes earlier.
 - `discardDominated` justifies removing a lower or equal deficit when a later interval has entered the window. It proves one queue operation, leaving array indexing and the full queue invariant to testing.
 
+The verifier adds `oneByteCertificate`. Given a feasible claim, exclusion of earlier starts and failure everywhere at one byte less for a positive increase, it proves optimality and the earliest tie.
+
 The tests pair 1,200 seeded ledgers with these relaxations whenever the original job fits. They also split reservations at 19 different boundaries across 12 durations. Splitting preserves the answer and peak load even when the certificate has more rows. These checks adapt the idea of pairing executable properties with formal statements from [FVSpec](https://arxiv.org/abs/2606.01008).
 
 The proofs assume the load function and interval boundaries are correct. The JavaScript tests independently exercise parsing, event construction and the emitted witnesses. The Lean file does not verify the JavaScript implementation end to end.
 
 ## AI disclosure
 
-OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. The same tools helped build the independent certificate checker, chain proofs, relaxation tests, minimum-capacity calculation, Lean optimality proofs independent capacity oracle and start-time inspector. No earlier project source or private data was imported.
+OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. The same tools helped build the independent certificate checker, chain proofs, relaxation tests, minimum-capacity calculation, Lean optimality proofs, independent capacity oracle, start-time inspector, claim verifier and mutation audit. No earlier project source or private data was imported.

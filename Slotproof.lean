@@ -219,4 +219,28 @@ theorem discardDominated (a b c e left next d old newer : Nat)
     next < e ∧ c < next + d ∧ max old newer = newer := by
   omega
 
+-- A feasible claim plus two exclusions certifies global optimality.
+-- At zero extra capacity the cheaper-device obligation is vacuous.
+theorem oneByteCertificate {used : Nat → Nat} {cap size d first last win extra : Nat}
+    (legal : first ≤ win ∧ win ≤ last)
+    (fits : Fits used (cap + extra) size d win)
+    (noEarlier : ∀ s, first ≤ s → s < win → ¬ Fits used (cap + extra) size d s)
+    (noCheaper : 0 < extra → ∀ s, first ≤ s → s ≤ last →
+      ¬ Fits used (cap + extra - 1) size d s) :
+    first ≤ win ∧ win ≤ last ∧ Fits used (cap + extra) size d win ∧
+    ∀ s b, first ≤ s → s ≤ last → Fits used (cap + b) size d s →
+      extra ≤ b ∧ (extra = b → win ≤ s) := by
+  refine ⟨legal.1, legal.2, fits, ?_⟩
+  intro s b lo hi feasible
+  constructor
+  · apply Nat.le_of_not_lt
+    intro h
+    apply noCheaper (by omega) s lo hi
+    intro t before after
+    have bound := feasible t before after
+    omega
+  · intro eq
+    subst b
+    exact Nat.le_of_not_lt (fun earlier => noEarlier s lo earlier feasible)
+
 end Slotproof

@@ -335,6 +335,9 @@ test('independent capacity search on 600 shifted, overlapping large ledgers',()=
     const solveAt=extra=>plan([`gpu ${cap+extra}B ${page}B`,...lines,
       `ask ${from} ${until} ${duration} ${raw}B`].join('\n'));
     const answer=solveAt(0n);
+    const original={jobs,capacity:cap,size:round(raw),duration,from,until};
+    assert.ok(verify(original,String(want.start),String(want.bytes)).ok);
+    assert.ok(!verify(original,String(want.start),String(want.bytes+1n)).ok);
     if(want.bytes===0n){
       feasible++;
       assert.equal(answer.best,want.start);
@@ -409,4 +412,59 @@ test('inspect every legal start against the six-second oracle',()=>{
     }
   }
   assert.equal(checked,61236);
+});
+
+// Load the verifier in a separate realm with no access to the planner.
+const checker=html.split('<script id="verifier">')[1].split('</script>')[0];
+const verify=vm.runInNewContext(checker+'\ncheckClaim');
+const ledgerOf=vm.runInNewContext(engine+'\nparse');
+
+test('challenge reports a conflict, earlier start or cheaper alternative',()=>{
+  const l=ledgerOf(base+'job load 0 3 8B\n'+ask);
+  assert.equal(verify(l,'3','0').ok,true);
+  assert.match(verify(l,'1','0').reason,/Conflict at 1 s/);
+  assert.match(verify(l,'4','0').reason,/earlier start works at 3 s/);
+  assert.match(verify(l,'0','4').reason,/One byte less already works at 3 s/);
+  const full=ledgerOf(base+'job load 0 10 8B\n'+ask);
+  assert.equal(verify(full,'0','4').ok,true);
+  assert.match(verify(full,'0','3').reason,/Conflict/);
+  assert.match(verify(full,'0','5').reason,/One byte less/);
+  assert.match(verify(full,'1','4').reason,/earlier/);
+});
+
+test('challenge handles a release tie, a late overload and exact huge amounts',()=>{
+  const l=ledgerOf(base+'job a 0 3 8B\njob b 3 10 8B\n'+ask);
+  assert.ok(verify(l,'0','4').ok);
+  const bad=ledgerOf(base+ask+'\njob extra 20 21 9B');
+  assert.throws(()=>verify(bad,'0','0'),/Existing jobs/);
+  const n=10n**29n;
+  const huge=ledgerOf('gpu 1B 1B\nask '+n+' '+(n+1n)+' 1 '+n+'TiB');
+  assert.ok(verify(huge,String(n),String(n*1024n**4n-1n)).ok);
+});
+
+test('challenge rejects invalid and out-of-domain tokens',()=>{
+  const l=ledgerOf(base+ask);
+  for(const x of ['','0.1',' 1','-1','00','1e2','４','0\n',{},null,'1'.repeat(45)]){
+    assert.throws(()=>verify(l,x,'0'),/digits/);
+    assert.throws(()=>verify(l,'0',x),/digits/);
+  }
+  assert.throws(()=>verify(l,'8','0'),/outside/);
+});
+
+test('every start and every plausible byte increase on all four-second traces',()=>{
+  let claims=0;
+  for(let mask=0;mask<81;mask++){
+    const loads=Array.from({length:4},(_,i)=>Math.floor(mask/3**i)%3*4);
+    const rows=loads.map((x,i)=>x?'job j'+i+' '+i+' '+(i+1)+' '+x+'B':'').join('\n');
+    for(let d=1;d<=4;d++)for(const size of [2,4,6,10]){
+      const l=ledgerOf(base+rows+'\nask 0 4 '+d+' '+size+'B');
+      const costs=Array.from({length:5-d},(_,s)=>Math.max(0,...loads.slice(s,s+d).map(x=>x+size-8)));
+      const minimum=Math.min(...costs);
+      for(let s=0;s<costs.length;s++)for(let b=0;b<=size+1;b++){
+        assert.equal(verify(l,String(s),String(b)).ok,b===minimum&&s===costs.indexOf(minimum));
+        claims++;
+      }
+    }
+  }
+  assert.equal(claims,24300);
 });

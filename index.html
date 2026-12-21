@@ -137,6 +137,59 @@ function plan(source) {
   return {...p,peak,spans,proof,best,extra};
 }
 </script>
+<script id="verifier">
+'use strict';
+// Independent of plan, its event map, rejection rows and maximum queue.
+// Inputs are parsed reservations plus the two numbers being challenged.
+function checkClaim(ledger,startText,extraText) {
+  const {from,until,duration,capacity,size,jobs}=ledger;
+  function decimal(value,digits,name){
+    if(typeof value!=='string'||value.length>digits||!/^(0|[1-9][0-9]*)$/.test(value))
+      throw new Error('Use 1–'+digits+' unsigned digits for '+name+', without leading zeros.');
+    return BigInt(value);
+  }
+  const start=decimal(startText,30,'the start');
+  // A 30-digit TiB allocation and page rounding can exceed 30 decimal bytes.
+  const extra=decimal(extraText,44,'extra bytes');
+  if(start<from||start+duration>until)throw new Error('Start outside the legal window.');
+
+  // Merge two ordered streams. Release before acquisition at the same second.
+  function ordered(key){
+    return jobs.slice().sort((a,b)=>a[key]<b[key]?-1:a[key]>b[key]?1:0);
+  }
+  const arrivals=ordered('start'), releases=ordered('end');
+  let a=0, b=0, load=0n, previous=from;
+  let run=from, cheaperRun=from, first=null, cheaper=null, conflict=null;
+  function interval(end){
+    if(end<=previous)return;
+    const total=load+size;
+    if(total>capacity+extra){
+      if(conflict===null && previous<start+duration && end>start)
+        conflict=previous>start?previous:start;
+      run=end;
+    }else if(first===null && end-run>=duration)first=run;
+    // If one byte less never fits, monotonicity rules out every smaller increase.
+    if(total>=capacity+extra)cheaperRun=end;
+    else if(cheaper===null && end-cheaperRun>=duration)cheaper=cheaperRun;
+    previous=end;
+  }
+  while(a<jobs.length||b<jobs.length){
+    const release=a===jobs.length || (b<jobs.length && releases[b].end<=arrivals[a].start);
+    const job=release?releases[b++]:arrivals[a++];
+    const t=release?job.end:job.start;
+    interval(t<until?t:until);
+    load+=release?-job.size:job.size;
+    if(load>capacity)throw new Error('Existing jobs exceed device capacity.');
+  }
+  interval(until);
+  if(conflict!==null)return {ok:false,reason:'Conflict at '+conflict+' s with the proposed capacity.'};
+  if(extra>0n && cheaper!==null)
+    return {ok:false,reason:'One byte less already works at '+cheaper+' s.'};
+  if(first!==start)return {ok:false,reason:'An earlier start works at '+first+' s.'};
+  return {ok:true,reason:extra===0n?'Earliest fit on the original device.':
+    'Earliest fit confirmed. One byte less fails at every legal start.'};
+}
+</script>
 <style>
 *{box-sizing:border-box}
 body{margin:auto;background:#f5f4ee;color:#182f32;font:16px/1.5 system-ui;max-width:1220px;padding:28px 4%}
@@ -176,6 +229,16 @@ code{background:#edf1eb;padding:2px}footer{font-size:13px;color:#516869}
 #finding{margin-top:10px;font-size:14px}
 #active,#exact{max-height:220px;overflow:auto}
 #finding strong{display:block;margin-bottom:4px}
+#challenge{border:1px solid #bccfc8;border-radius:10px;padding:12px 14px}
+#badge{display:inline-block;font:600 12px monospace;border-radius:6px;padding:2px 6px;margin-left:5px;background:#f4f4ed}
+#badge.pass{background:#e8f5c4}#badge.fail{background:#ffe6d9;color:#802b18}
+#challenge p{margin:8px 0}
+#claim label{display:block;margin:12px 0}
+#claim input{display:block;width:100%;font:16px monospace;padding:8px;border:1px solid #a9b5b5;border-radius:8px}
+#claim button{margin:0 4px 6px 0}
+#claim button[type=submit]{background:#17373c;color:white}
+#verdict{padding:9px;border-radius:6px;background:#f4f4ed}
+#verdict.pass{background:#e8f5c4}#verdict.fail{background:#ffe6d9;color:#802b18}
 </style></head><body>
 <header><strong>▥ &nbsp;Slotproof</strong><small>Single GPU &nbsp; / &nbsp; Offline</small></header>
 <h1>When will this job fit?</h1>
@@ -195,6 +258,17 @@ The request must finish by <em>until</em>.</details>
 <div aria-live="polite"><small id="status"></small><h2 id="answer"></h2></div>
 <div id="report" hidden>
 <div id="metrics"></div>
+<details id="challenge">
+<summary>Challenge the answer <span id="badge"></span></summary>
+<p>Change either value. A separate check rebuilds the load from reservations and looks for a counterexample.</p>
+<form id="claim">
+<label>Start (s)<input id="claimStart" inputmode="numeric" autocomplete="off"></label>
+<label>Extra capacity (bytes)<input id="claimExtra" inputmode="numeric" autocomplete="off"></label>
+<button type="submit">Verify claim</button>
+<button type="button" id="restore">Restore answer</button>
+</form>
+<div role="status" id="verdict"></div>
+</details>
 <canvas width="1200" height="336" id="plot" role="img" aria-label="Existing and proposed memory use over time"></canvas>
 <div id="times"><span id="from"></span><span id="until"></span></div>
 <div class="legend"><span><i style="background:#246862"></i>Reserved</span>
@@ -266,6 +340,33 @@ function inspect(p){
     };
   }else jobs.ontoggle=null;
 }
+// Tie the check to this ledger and discard stale verdicts on every edit.
+function bindChallenge(source,p){
+  const start=el('claimStart'), extra=el('claimExtra'), verdict=el('verdict');
+  function verify(){
+    let result;
+    try{result=checkClaim(parse(source),start.value,extra.value)}
+    catch(e){result={ok:false,reason:e.message}}
+    verdict.className=result.ok?'pass':'fail';
+    el('badge').className=verdict.className;
+    text('badge',result.ok?'Verified':'Rejected');
+    if(!result.ok)el('challenge').open=true;
+    verdict.textContent=(result.ok?'Verified · ':'Rejected · ')+result.reason;
+  }
+  function restore(){
+    start.value=String(p.best??p.extra.start);
+    extra.value=String(p.extra?.bytes??0n);
+    verify();
+  }
+  el('claim').onsubmit=e=>{e.preventDefault();verify()};
+  el('claim').oninput=()=>{
+    el('badge').className=verdict.className='';
+    text('badge','Edited');
+    verdict.textContent='Edited · Verify this claim.';
+  };
+  el('restore').onclick=restore;
+  restore();
+}
 function run(){
   el('report').hidden=true;
   el('status').className='bad';
@@ -294,6 +395,7 @@ function run(){
   el('inspect').onsubmit=e=>{e.preventDefault();inspect(p)};
   el('second').oninput=()=>{el('jobs').hidden=true;text('finding','Press Inspect to check this start.')};
   inspect(p);
+  bindChallenge(el('input').value,p);
   draw(p);el('report').hidden=false;
 }
 for(const [name,source] of Object.entries(samples)){
