@@ -8,7 +8,19 @@ When can a new GPU job run without exhausting memory? Slotproof shows the first 
 
 Download [index.html](index.html) as a raw file and open it in a modern browser with BigInt support. That file is the entire build. Choose one of three examples, or paste a ledger and press **Check schedule**.
 
-Run the suite in a clean checkout with Node.js 22 or 24.
+## Run everything
+
+From the checkout root on Linux x86-64, run
+
+```sh
+bash check.sh
+```
+
+Use Node.js 22 or 24 with npm, Bash, curl, GNU tar, sha256sum, zstd and a system capable of running headless Chromium. Allow network access and about 3 GiB of free space in the user cache. The script uses Lean 4.19.0 on PATH when available. Otherwise it downloads that release from GitHub and verifies the archive digest. It installs locked browser test dependencies in a temporary directory, runs the app offline and removes that directory on exit. Set `XDG_CACHE_HOME` to select another cache location or `CHROME_BIN` to select a local Chromium executable.
+
+The five stages run the test suite with coverage, compare the parser to an independent reader, inject faults, check the Lean file with generated examples and exercise the browser. The first failing stage stops the script. No account or hosted runner is needed.
+
+For a quick offline check with only Node.js, run
 
 ```sh
 node --test test.mjs
@@ -20,7 +32,7 @@ node --test test.mjs
 | --- | --- |
 | `node coverage.mjs` | Runs the suite and checks that V8 recorded both embedded logic scripts, with no unexecuted ranges. |
 | `node mutations.mjs` | Introduces 10 planner faults and 14 verifier faults in disposable copies. |
-| `node bridge.mjs` | Uses Lean 4.19.0 on PATH to check the theorems and 161 concrete JavaScript results. |
+| `node bridge.mjs` | Uses Lean 4.19.0 on PATH to check the theorems and 163 concrete JavaScript results. |
 
 The HTML file is the source of truth. Tests load the engine and verifier in separate JavaScript contexts. A default Node coverage report can list no files and still show 100%. The coverage audit reads the named scripts directly from V8 data and fails if either is missing. V8 ranges vary by runtime. They exclude browser rendering and do not measure every combination of conditions.
 
@@ -90,6 +102,10 @@ The six-second oracle enumerates all legal starts to check the minimum and tie r
 
 ## Verification and boundaries
 
+`node grammar.mjs` compares both acceptance and the entire parsed representation against a character-by-character reader with independent unit conversion and page rounding. It exercises all ASCII insertions and replacements in a sample, deletions, Unicode lookalikes, record order and limits on IDs, digits, input length and job count. The reader checks syntax and record constraints. Existing overloads are checked later by the planner. This is differential testing over 14,509 inputs.
+
+The browser stage checks Chromium at widths of 320, 390 and 1,340 pixels. It locates controls by accessible name, uses Tab and Enter, checks status regions, verifies that the chart paints multiple colors, and checks for stale results, horizontal overflow and page errors. Screen-reader behavior, other browser engines and full accessibility conformance remain untested.
+
 The test file loads the embedded engine directly. An independent oracle enumerates all 729 six-second traces over three loads, all six durations and four job sizes. For all 17,496 cases it compares earliest placement with a per-second scan and checks the complete rejected prefix, overlap witnesses and deficits. Other tests cover touching endpoints, rounding, input order, a huge horizon, invalid tokens, out-of-window overload and the 10,000-job cutoff. The inspector also checks all 61,236 legal starts in this grid against the independent per-second loads, including tied peaks, active-job totals and the first conflict. The oracle is exhaustive only over that finite grid.
 
 A second oracle checks 5,000 seeded ledgers with overlapping jobs, nonzero start times and partial last pages. It scans each possible second and verifies that each rejection certificate covers exactly the rejected starts. Boundary tests include a 524,288-character input, a 32-character job ID, all five binary memory units, and a later overload after an early feasible gap.
@@ -100,7 +116,7 @@ Slotproof models one device with fungible pages, fixed sizes and no preemption. 
 
 ## Optional Lean verification
 
-The JavaScript suite runs independently with the command above. With Lean 4.19.0 installed, run `lean Slotproof.lean` to check 24 theorems using the standard library.
+The JavaScript suite runs independently with the command above. With Lean 4.19.0 installed, run `lean Slotproof.lean` to check 36 theorems using the standard library.
 
 - `conflict` constructs the overlapping second for each skipped start.
 - `skip` proves that every integer start in a clipped certificate row fails when the stated interval is overloaded by the request.
@@ -132,6 +148,12 @@ The JavaScript tests compare every prefix of 256 eight-second load patterns acro
 
 The tests pair 1,200 seeded ledgers with these relaxations whenever the original job fits. They also split reservations at 19 different boundaries across 12 durations. Splitting preserves the answer and peak load even when the certificate has more rows. These checks adapt the idea of pairing executable properties with formal statements from [FVSpec](https://arxiv.org/abs/2606.01008).
 
+### From reservations to decisions
+
+- `flatBetween`, `emitCovers` and `intervalsCover` prove that sorting reservation endpoints and emitting positive-length intervals gives exact occupancy throughout the window. Repeated endpoints and reservations crossing the window are allowed. `ledgerOptimal` supplies this coverage directly to `checkedOptimal`.
+- `emptyQueue`, `expirePrefix`, `trimSuffix`, `expireQueue`, `pushQueue` and `queueMaximum` cover a queue of signed deficits with strictly increasing end times. Every discarded live sample has a retained replacement lasting at least as long with at least its value. Expiring the prefix and trimming the tail on insertion preserve the invariant. The head therefore gives the maximum. A test observes the JavaScript queue at 35,721 windows and compares every retained entry against a backward scan over unequal span widths.
+- `digitsWithinSpec` and `decimalSpec` characterize the decimal recognizer on lists of character codes. It accepts exactly a single zero or a nonzero ASCII digit followed by up to 29 ASCII digits.
+
 ### Connecting the proofs to the program
 
 The planner and verifier share a parser. If both round a request incorrectly, agreement between them gives little protection. Two additional pairs of theorems address shared assumptions.
@@ -139,10 +161,10 @@ The planner and verifier share a parser. If both round a request incorrectly, ag
 - `roundedLe` and `roundedBounds` establish that rounding up gives the smallest sufficient whole-page multiple for any positive page size. JavaScript tests check all 140 power-of-two page sizes expressible by the input grammar.
 - `eventBalance` and `eventLoad` show that arrivals through a timestamp minus releases through it equal the sum of active reservations, including simultaneous releases and arrivals.
 
-The bridge runs the actual JavaScript parser, event builder and verifier counter. Lean checks 29 rounding examples, 20 occupancy examples and 112 intermediate counter states. Each state is compared with a fresh Lean scan of its entire prefix. The occupancy examples include tied boundaries and a time shift of 10²⁹ seconds. The bridge passes only decimal integers into the generated examples and removes the temporary file after checking.
+The bridge runs the actual JavaScript parser, event builder and verifier counter. Lean checks 29 rounding examples, 20 occupancy examples, two complete interval lists and 112 intermediate counter states. Each state is compared with a fresh Lean scan of its entire prefix. The occupancy examples include tied boundaries and a time shift of 10²⁹ seconds. The bridge passes only decimal integers into the generated examples and removes the temporary file after checking.
 
-The general proofs cover mathematical definitions. The examples connect those definitions to selected program executions. The browser, parsing, construction of the complete interval list, sort order and planner queue implementation still rely on tests. No end-to-end proof of the JavaScript implementation is claimed.
+The general proofs cover mathematical definitions. The examples connect those definitions to selected program executions. The JavaScript parser, sort, event loop, queue indices, choice of live window and browser still rely on tests. No end-to-end proof of the JavaScript implementation is claimed.
 
 ## AI disclosure
 
-OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. The same tools helped build the independent certificate checker, chain proofs, relaxation tests, minimum-capacity calculation, Lean optimality proofs, independent capacity oracle, start-time inspector, claim verifier, coverage audit, mutation audit and JavaScript-to-Lean checks and counter proofs. No earlier project source or private data was imported.
+OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. The same tools helped build the independent certificate checker, chain proofs, relaxation tests, minimum-capacity calculation, Lean optimality proofs, independent capacity oracle, start-time inspector, claim verifier, coverage audit, mutation audit and JavaScript-to-Lean checks, counter, interval, queue and decimal proofs, grammar comparisons, browser tests and local runner. No earlier project source or private data was imported.

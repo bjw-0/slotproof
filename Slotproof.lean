@@ -413,4 +413,231 @@ theorem checkedOptimal {used : Nat → Nat} {cap size d first limit win extra : 
   rw [cheaper positive] at secondary
   exact secondary s lower (by omega)
 
+-- Interval construction from arbitrary input order, including repeated
+-- endpoints, jobs crossing the window and jobs outside it.
+def occupancy (jobs : List Reservation) (t : Nat) := (jobs.map (activeAt t)).sum
+def endpoints (jobs : List Reservation) := jobs.flatMap fun j => [j.start, j.stop]
+
+theorem flatBetween (jobs : List Reservation) (a t : Nat) (le : a ≤ t)
+    (clear : ∀ x ∈ endpoints jobs, a < x → t < x) :
+    occupancy jobs t = occupancy jobs a := by
+  unfold occupancy
+  congr 1
+  apply List.map_congr_left
+  intro j mem
+  have start := clear j.start (List.mem_flatMap.mpr ⟨j, mem, by simp⟩)
+  have stop := clear j.stop (List.mem_flatMap.mpr ⟨j, mem, by simp⟩)
+  unfold activeAt
+  split <;> split <;> omega
+
+def spanLoad (jobs : List Reservation) (t : Nat) :=
+  (jobs.map (arrivalsAt t)).sum - (jobs.map (releasesAt t)).sum
+
+def emit (jobs : List Reservation) (limit : Nat) : Nat → List Nat → List Span
+  | a, [] => if a < limit then [⟨limit, spanLoad jobs a⟩] else []
+  | a, b :: bs =>
+    if a < b ∧ b < limit then ⟨b, spanLoad jobs a⟩ :: emit jobs limit b bs
+    else emit jobs limit a bs
+
+theorem emitCovers (jobs : List Reservation) (limit a : Nat) (bs : List Nat)
+    (le : a ≤ limit) (ordered : bs.Pairwise (· ≤ ·))
+    (pending : ∀ x ∈ endpoints jobs, a < x → x < limit → x ∈ bs) :
+    Covers (occupancy jobs) limit a (emit jobs limit a bs) := by
+  induction bs generalizing a with
+  | nil =>
+    rw [emit]
+    split
+    · rename_i lt
+      refine ⟨lt, ?_, rfl⟩
+      intro t lo hi
+      rw [spanLoad, eventLoad]
+      apply flatBetween jobs a t lo
+      intro x mem gt
+      apply Nat.lt_of_not_ge
+      intro hx
+      change t < limit at hi
+      exact List.not_mem_nil (pending x mem gt (by omega))
+    · change a = limit
+      omega
+  | cons b bs ih =>
+    obtain ⟨lower, tail⟩ := List.pairwise_cons.mp ordered
+    rw [emit]
+    split
+    · rename_i good
+      refine ⟨good.1, ?_, ih b (Nat.le_of_lt good.2) tail ?_⟩
+      · intro t lo hi
+        change t < b at hi
+        rw [spanLoad, eventLoad]
+        apply flatBetween jobs a t lo
+        intro x mem gt
+        by_cases h : x < limit
+        · rcases List.mem_cons.mp (pending x mem gt h) with eq | rest
+          · omega
+          · have := lower x rest
+            omega
+        · omega
+      · intro x mem gt lt
+        exact (List.mem_cons.mp (pending x mem (by omega) lt)).resolve_left (by omega)
+    · apply ih a le tail
+      intro x mem gt lt
+      exact (List.mem_cons.mp (pending x mem gt lt)).resolve_left (by omega)
+
+def intervals (jobs : List Reservation) (a limit : Nat) :=
+  emit jobs limit a ((endpoints jobs).mergeSort (fun x y => decide (x ≤ y)))
+
+theorem intervalsCover (jobs : List Reservation) (a limit : Nat) (le : a ≤ limit) :
+    Covers (occupancy jobs) limit a (intervals jobs a limit) := by
+  apply emitCovers jobs limit a _ le
+  · have sorted := List.sorted_mergeSort (le := fun x y : Nat => decide (x ≤ y))
+      (by simp; intros; omega) (by simp; intros; omega) (endpoints jobs)
+    simpa using sorted
+  · intro x mem _ _
+    exact List.mem_mergeSort.mpr mem
+
+theorem ledgerOptimal (jobs : List Reservation) {cap size d first limit win extra : Nat}
+    (pos : 0 < d) (room : first + d ≤ limit)
+    (found : scanRuns (cap + extra) size d first (intervals jobs first limit) = some win)
+    (cheaper : 0 < extra → scanRuns (cap + extra - 1) size d first
+      (intervals jobs first limit) = none) :
+    first ≤ win ∧ win ≤ limit - d ∧ Fits (occupancy jobs) (cap + extra) size d win ∧
+    ∀ s b, first ≤ s → s ≤ limit - d → Fits (occupancy jobs) (cap + b) size d s →
+      extra ≤ b ∧ (extra = b → win ≤ s) :=
+  checkedOptimal pos room (intervalsCover jobs first limit (by omega)) found cheaper
+
+-- A discarded sample has a replacement that lasts at least as long
+-- and is at least as large. This relation survives expiration.
+structure Peak where
+  stop : Nat
+  value : Int
+
+def Ahead (x y : Peak) := x.stop < y.stop ∧ y.value < x.value
+
+structure QueueOK (live q : List Peak) : Prop where
+  sorted : q.Pairwise Ahead
+  subset : ∀ x ∈ q, x ∈ live
+  dominates : ∀ x ∈ live, ∃ y ∈ q, x.stop ≤ y.stop ∧ x.value ≤ y.value
+
+theorem emptyQueue : QueueOK [] [] := by
+  constructor <;> simp
+
+variable {live q : List Peak}
+
+theorem expirePrefix (t : Nat) (ordered : q.Pairwise Ahead) :
+    q.dropWhile (fun p => decide (p.stop ≤ t)) = q.filter (fun p => decide (t < p.stop)) := by
+  induction q with
+  | nil => rfl
+  | cons x xs ih =>
+    obtain ⟨before, rest⟩ := List.pairwise_cons.mp ordered
+    by_cases h : x.stop ≤ t
+    · simp [List.dropWhile, List.filter, h, Nat.not_lt.mpr h, ih rest]
+    · have all : xs.filter (fun p => decide (t < p.stop)) = xs := by
+        apply List.filter_eq_self.mpr
+        intro y mem
+        exact decide_eq_true (Nat.lt_trans (Nat.lt_of_not_ge h) (before y mem).1)
+      simp [List.dropWhile, List.filter, h, Nat.lt_of_not_ge h, all]
+
+theorem trimSuffix (v : Int) (ordered : q.Pairwise Ahead) :
+    q.takeWhile (fun p => decide (v < p.value)) = q.filter (fun p => decide (v < p.value)) := by
+  induction q with
+  | nil => rfl
+  | cons x xs ih =>
+    obtain ⟨before, rest⟩ := List.pairwise_cons.mp ordered
+    by_cases h : v < x.value
+    · simp [List.takeWhile, List.filter, h, ih rest]
+    · have none : xs.filter (fun p => decide (v < p.value)) = [] := by
+        apply List.filter_eq_nil_iff.mpr
+        intro y mem
+        have := (before y mem).2
+        simp; omega
+      simp [List.takeWhile, List.filter, h, none]
+
+theorem expireQueue (t : Nat) (ok : QueueOK live q) :
+    QueueOK (live.filter fun p => decide (t < p.stop))
+      (q.dropWhile fun p => decide (p.stop ≤ t)) := by
+  rw [expirePrefix t ok.sorted]
+  refine ⟨ok.sorted.filter _, ?_, ?_⟩
+  · intro x mem
+    obtain ⟨m, gt⟩ := List.mem_filter.mp mem
+    exact List.mem_filter.mpr ⟨ok.subset x m, gt⟩
+  · intro x mem
+    obtain ⟨m, gt⟩ := List.mem_filter.mp mem
+    obtain ⟨y, n, le, ge⟩ := ok.dominates x m
+    exact ⟨y, List.mem_filter.mpr ⟨n, decide_eq_true
+      (Nat.lt_of_lt_of_le (of_decide_eq_true gt) le)⟩, le, ge⟩
+
+theorem pushQueue (p : Peak) (ok : QueueOK live q)
+    (newest : ∀ x ∈ live, x.stop < p.stop) :
+    QueueOK (live ++ [p]) ((q.takeWhile fun x => decide (p.value < x.value)) ++ [p]) := by
+  rw [trimSuffix p.value ok.sorted]
+  constructor
+  · apply List.pairwise_append.mpr
+    refine ⟨ok.sorted.filter _, by simp, ?_⟩
+    intro x m y n
+    obtain ⟨mem, lt⟩ := List.mem_filter.mp m
+    rw [List.mem_singleton.mp n]
+    exact ⟨newest x (ok.subset x mem), of_decide_eq_true lt⟩
+  · intro x m
+    rcases List.mem_append.mp m with old | last
+    · exact List.mem_append_left _ (ok.subset x (List.mem_filter.mp old).1)
+    · exact List.mem_append_right _ last
+  · intro x m
+    rcases List.mem_append.mp m with old | last
+    · obtain ⟨y, mem, le, ge⟩ := ok.dominates x old
+      by_cases h : p.value < y.value
+      · exact ⟨y, List.mem_append_left _ (List.mem_filter.mpr ⟨mem, decide_eq_true h⟩), le, ge⟩
+      · exact ⟨p, by simp, Nat.le_of_lt (newest x old), by omega⟩
+    · rw [List.mem_singleton.mp last]
+      exact ⟨p, by simp, by omega, by omega⟩
+
+theorem queueMaximum {a : Peak} (ok : QueueOK live (a :: q)) :
+    a ∈ live ∧ ∀ x ∈ live, x.value ≤ a.value := by
+  refine ⟨ok.subset a (by simp), ?_⟩
+  intro x mem
+  obtain ⟨y, m, _, ge⟩ := ok.dominates x mem
+  rcases List.mem_cons.mp m with rfl | tail
+  · exact ge
+  · have := ((List.pairwise_cons.mp ok.sorted).1 y tail).2
+    omega
+
+-- Numeric ASCII code points. State counts digits already consumed.
+def digitsWithin : Nat → List Nat → Bool
+  | _, [] => true
+  | n, c :: cs => decide (n < 30 ∧ 48 ≤ c ∧ c ≤ 57) && digitsWithin (n+1) cs
+
+theorem digitsWithinSpec (n : Nat) (cs : List Nat) (room : n ≤ 30) :
+    digitsWithin n cs = true ↔ n + cs.length ≤ 30 ∧ ∀ c ∈ cs, 48 ≤ c ∧ c ≤ 57 := by
+  induction cs generalizing n with
+  | nil => simp [digitsWithin, room]
+  | cons c cs ih =>
+    by_cases h : n < 30
+    · simp only [digitsWithin, Bool.and_eq_true, decide_eq_true_eq, ih (n+1) (by omega),
+        List.length_cons, List.forall_mem_cons]
+      have eq : n + (cs.length + 1) = n + 1 + cs.length := by omega
+      rw [eq]
+      simp [h, and_assoc, and_left_comm, and_comm]
+    · have tooLong : ¬ n + (cs.length + 1) ≤ 30 := by omega
+      simp [digitsWithin, h, tooLong]
+
+def decimal : List Nat → Bool
+  | [] => false
+  | c :: cs => (if c = 48 then cs.isEmpty else true) && digitsWithin 0 (c :: cs)
+
+theorem decimalSpec (cs : List Nat) :
+    decimal cs = true ↔ cs = [48] ∨
+      (∃ c rest, cs = c :: rest ∧ 49 ≤ c ∧ c ≤ 57 ∧ rest.length ≤ 29 ∧
+        ∀ d ∈ rest, 48 ≤ d ∧ d ≤ 57) := by
+  cases cs with
+  | nil => simp [decimal]
+  | cons c rest =>
+    by_cases h : c = 48
+    · subst c
+      cases rest <;> simp [decimal, digitsWithin]
+    · simp [decimal, h, digitsWithinSpec]
+      constructor
+      · rintro ⟨len, ⟨lo, hi⟩, all⟩
+        exact ⟨c, rest, by simp, by omega, hi, by omega, all⟩
+      · rintro ⟨a, xs, eq, lo, hi, len, all⟩
+        rcases eq with ⟨rfl,rfl⟩
+        exact ⟨by omega, ⟨by omega, hi⟩, all⟩
+
 end Slotproof

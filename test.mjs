@@ -532,3 +532,36 @@ test('run counter on eight-second prefixes with split and merged spans',()=>{
     }
   }
 });
+
+test('every live queue equals the strict suffix maxima at each window',()=>{
+  // A test-only observation just after reading the peak. The reference scans
+  // backward from scratch and keeps the latest endpoint on an equal deficit.
+  const source=html.split('<script id="engine">')[1].split('</script>')[0];
+  const read='const bytes=queue[left].deficit;';
+  assert.equal(source.split(read).length,2);
+  const traced=source.replace(read,read+' observe(start,bytes,queue.slice(left));');
+  let windows=0,spans,duration;
+  function observe(start,bytes,queue){
+    const expected=[];
+    for(const span of spans.toReversed()){
+      if(span.end<=start || span.start>=start+duration)continue;
+      if(!expected.length || span.deficit>expected.at(-1).deficit)expected.push(span);
+    }
+    assert.deepEqual(Array.from(queue),expected.reverse());
+    assert.equal(bytes,expected[0].deficit);
+    windows++;
+  }
+  const upgrade=vm.runInNewContext(traced+'\nupgrade',{observe});
+  const origin=10n**29n;
+  for(let pattern=0;pattern<3**6;pattern++){
+    let t=origin,code=pattern;
+    spans=[1n,3n,2n,1n,4n,2n].map(width=>{
+      const start=t,deficit=BigInt(code%3-1);
+      code=Math.floor(code/3);
+      t+=width;
+      return {start,end:t,deficit};
+    });
+    for(duration=1n;duration<=t-origin;duration++)upgrade(spans,duration,t);
+  }
+  assert.equal(windows,729*(13+12+9+7+6+2));
+});

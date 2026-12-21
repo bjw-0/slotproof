@@ -9,7 +9,7 @@ import vm from 'node:vm';
 
 const read=name=>readFileSync(new URL(name,import.meta.url),'utf8');
 const engine=read('index.html').split('<script id="engine">')[1].split('</script>')[0];
-const {parse,eventMap}=vm.runInNewContext(engine+'\n({parse,eventMap})');
+const {parse,eventMap,plan}=vm.runInNewContext(engine+'\n({parse,eventMap,plan})');
 const checks=[];
 function nat(n){
   assert.ok(typeof n==='bigint' && n>=0n);
@@ -40,6 +40,9 @@ for(const origin of [0n,10n**29n]){
   }
   rows.push('ask '+origin+' '+(origin+9n)+' 2 1B');
   const ledger=parse(rows.join('\n'));
+  const spans=plan(rows.join("\n")).spans.map(s=>"("+nat(s.end)+", "+nat(s.used)+")");
+  checks.push("example : (intervals ["+jobs.join(", ")+"] "+nat(origin)+" "+nat(origin+9n)+
+    ").map (fun s => (s.stop, s.load)) = ["+spans.join(", ")+"] := by simp [intervals, endpoints, List.mergeSort, List.MergeSort.Internal.splitInTwo, List.merge] <;> decide");
   const events=eventMap(ledger.jobs,ledger.from,ledger.until);
   let total=0n;
   for(let t=origin;t<=origin+9n;t++){
