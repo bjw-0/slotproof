@@ -2,7 +2,7 @@ import Std
 
 /-!
 Slotproof uses integer seconds and half-open intervals. This file checks
-the mathematical certificate rule independently of the JavaScript parser,
+the mathematical certificate and minimum-capacity rules independently of the JavaScript parser,
 event construction and display. All memory quantities are rounded bytes.
 Run with Lean 4.19.0 using `lean Slotproof.lean`.
 -/
@@ -104,5 +104,119 @@ theorem noDelay {u v : Nat → Nat} {cap cap' size size' dur dur' first last old
     (chain : Chain v cap' size' dur' last first new) : new ≤ old := by
   have ok := relax lighter room smaller shorter orig
   exact Nat.le_of_not_lt fun earlier => (covered pos chain).2 old lo earlier ok
+
+-- Peak shortfall over a half-open window, in bytes. Nat subtraction
+-- clips excess capacity to zero.
+def need (used : Nat → Nat) (cap size start : Nat) : Nat → Nat
+  | 0 => 0
+  | d + 1 => max (need used cap size start d) (used (start + d) + size - cap)
+
+theorem needIff (used : Nat → Nat) (cap size start d extra : Nat) :
+    need used cap size start d ≤ extra ↔ Fits used (cap + extra) size d start := by
+  induction d with
+  | zero =>
+    simp only [need, Fits]
+    constructor
+    · intro _ t lo hi
+      omega
+    · intro _
+      omega
+  | succ d ih =>
+    rw [need, Nat.max_le, ih]
+    constructor
+    · rintro ⟨prior, final⟩ t lo hi
+      by_cases h : t < start + d
+      · exact prior t lo h
+      · have eq : t = start + d := by omega
+        subst t
+        omega
+    · intro fits
+      have final := fits (start+d) (by omega) (by omega)
+      exact ⟨fun t lo hi => fits t lo (by omega), by omega⟩
+
+-- Shifting a feasible start back to its span boundary preserves feasibility.
+theorem shiftLeft {used : Nat → Nat} {cap size d a s : Nat}
+    (le : a ≤ s) (flat : ∀ t, a ≤ t → t ≤ s → used t = used s)
+    (fits : Fits used cap size d s) : Fits used cap size d a := by
+  intro t lo hi
+  by_cases h : t < s
+  · rw [flat t lo (by omega)]
+    exact fits s (by omega) (by omega)
+  · exact fits t (by omega) (by omega)
+
+-- Choose the smaller cost, breaking ties by the smaller start.
+def Better (cost : Nat → Nat) (a b : Nat) : Prop :=
+  cost a ≤ cost b ∧ (cost a = cost b → a ≤ b)
+
+def pick (cost : Nat → Nat) (a b : Nat) : Nat :=
+  if cost a < cost b ∨ (cost a = cost b ∧ a ≤ b) then a else b
+
+theorem pickSpec (cost : Nat → Nat) (a b : Nat) :
+    (pick cost a b = a ∨ pick cost a b = b) ∧
+    Better cost (pick cost a b) a ∧ Better cost (pick cost a b) b := by
+  unfold pick Better
+  split <;> omega
+
+theorem betterTrans {cost : Nat → Nat} {a b c : Nat}
+    (ab : Better cost a b) (bc : Better cost b c) : Better cost a c := by
+  unfold Better at *
+  omega
+
+theorem scanSpec (cost : Nat → Nat) (xs : List Nat) (a : Nat) :
+    xs.foldl (pick cost) a ∈ a :: xs ∧
+    ∀ s ∈ a :: xs, Better cost (xs.foldl (pick cost) a) s := by
+  induction xs generalizing a with
+  | nil => simp [Better]
+  | cons b xs ih =>
+    rw [List.foldl_cons]
+    obtain ⟨mem, best⟩ := ih (pick cost a b)
+    obtain ⟨which, ha, hb⟩ := pickSpec cost a b
+    have step := best _ List.mem_cons_self
+    simp only [List.mem_cons] at mem ⊢
+    constructor
+    · rcases mem with eq | rest
+      · rw [eq]
+        exact which.imp_right Or.inl
+      · exact Or.inr (Or.inr rest)
+    · intro s hs
+      rcases hs with rfl | rfl | rest
+      · exact betterTrans step ha
+      · exact betterTrans step hb
+      · exact best s (List.mem_cons_of_mem _ rest)
+
+-- Every legal second belongs to a constant-load span with a listed start.
+-- Given those boundaries, scanning their costs solves the full problem.
+theorem minimumCapacity (used : Nat → Nat) (cap size d first last : Nat)
+    (xs : List Nat)
+    (legal : ∀ a ∈ first :: xs, first ≤ a ∧ a ≤ last)
+    (cover : ∀ s, first ≤ s → s ≤ last →
+      ∃ a ∈ first :: xs, a ≤ s ∧ ∀ t, a ≤ t → t ≤ s → used t = used s) :
+    let cost := fun s => need used cap size s d
+    let win := xs.foldl (pick cost) first
+    first ≤ win ∧ win ≤ last ∧ Fits used (cap + cost win) size d win ∧
+    ∀ s extra, first ≤ s → s ≤ last → Fits used (cap + extra) size d s →
+      cost win ≤ extra ∧ (cost win = extra → win ≤ s) := by
+  intro cost win
+  obtain ⟨mem, best⟩ := scanSpec cost xs first
+  obtain ⟨lo, hi⟩ := legal win mem
+  refine ⟨lo, hi, (needIff used cap size win d _).mp (Nat.le_refl _), ?_⟩
+  intro s extra lower upper fits
+  obtain ⟨a, member, le, flat⟩ := cover s lower upper
+  have bound : cost a ≤ extra :=
+    (needIff used cap size a d extra).mpr (shiftLeft le flat fits)
+  have h : Better cost win a := best a member
+  unfold Better at h
+  omega
+
+-- A later span already reached by the right edge remains in every
+-- subsequent window that still intersects the earlier span. If its
+-- deficit is at least as large, removing the earlier one is safe.
+theorem discardDominated (a b c e left next d old newer : Nat)
+    (_earlier : a < b) (ordered : b ≤ c) (later : c < e)
+    (entered : c < left + d) (forward : left ≤ next)
+    (dominates : old ≤ newer)
+    (stillLive : next < b ∧ a < next + d) :
+    next < e ∧ c < next + d ∧ max old newer = newer := by
+  omega
 
 end Slotproof

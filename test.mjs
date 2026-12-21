@@ -277,3 +277,85 @@ ask 0 ${t+6n} 3 9B`);
   assert.equal(p.extra.bytes,6n);
   assert.equal(p.extra.start,t);
 });
+
+// Independent oracle for large horizons. Recount input reservations at
+// each boundary. At any fixed capacity a blocking span [a,b) forbids
+// integer starts in [a-duration+1,b). Merge those ranges to find a gap.
+function capacityOracle(jobs,capacity,size,duration,from,until){
+  const cuts=[...new Set([from,until,...jobs.flatMap(j=>[j.start,j.end])
+    .filter(t=>from<t&&t<until)])].sort((a,b)=>a<b?-1:a>b?1:0);
+  const blocks=cuts.slice(0,-1).map((a,i)=>{
+    const load=jobs.reduce((n,j)=>j.start<=a&&a<j.end?n+j.size:n,0n);
+    return {lo:a-duration+1n,hi:cuts[i+1],need:load+size-capacity};
+  });
+  function feasible(extra){
+    let gap=from;
+    for(const b of blocks){
+      if(b.need<=extra||b.hi<=gap)continue;
+      if(gap<b.lo)break;
+      gap=b.hi;
+    }
+    return gap+duration<=until?gap:null;
+  }
+  let low=0n, high=size; // existing allocations already fit
+  while(low<high){
+    const mid=(low+high)/2n;
+    if(feasible(mid)===null)low=mid+1n;
+    else high=mid;
+  }
+  return {bytes:low,start:feasible(low)};
+}
+
+test('independent capacity search on 600 shifted, overlapping large ledgers',()=>{
+  let seed=41391, repaired=0, feasible=0;
+  function pick(n){
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    return BigInt(Math.floor(n*seed/4294967296));
+  }
+  for(let i=0;i<600;i++){
+    const origin=10n**29n+pick(10000), step=10n**17n+pick(100);
+    const page=1n<<pick(41), round=x=>(x+page-1n)/page*page;
+    const from=origin+step*3n, until=origin+step*35n;
+    const duration=(1n+pick(31))*step+pick(2);
+    const jobs=[], lines=[];
+    for(let j=0;j<24;j++){
+      const start=origin+step*pick(38);
+      const end=start+step*(1n+pick(14));
+      const bytes=pick(20)*page+1n;
+      jobs.push({start,end,size:round(bytes)});
+      lines.push(`job j${j} ${start} ${end} ${bytes}B`);
+    }
+    const peak=jobs.reduce((peak,{start:t})=>{
+      const use=jobs.reduce((n,j)=>j.start<=t&&t<j.end?n+j.size:n,0n);
+      return use>peak?use:peak;
+    },0n);
+    const cap=peak+page-1n;
+    const raw=i%3===0?1n:pick(140)*page+1n;
+    const want=capacityOracle(jobs,cap,round(raw),duration,from,until);
+    const solveAt=extra=>plan([`gpu ${cap+extra}B ${page}B`,...lines,
+      `ask ${from} ${until} ${duration} ${raw}B`].join('\n'));
+    const answer=solveAt(0n);
+    if(want.bytes===0n){
+      feasible++;
+      assert.equal(answer.best,want.start);
+      assert.equal(answer.extra,null);
+    }else{
+      repaired++;
+      assert.equal(answer.best,null);
+      assert.equal(answer.extra.bytes,want.bytes);
+      assert.equal(answer.extra.start,want.start);
+      assert.equal(solveAt(want.bytes).best,want.start);
+      assert.equal(solveAt(want.bytes-1n).best,null);
+    }
+  }
+  assert.ok(repaired>100&&feasible>100);
+});
+
+test('10,000 short valleys cannot hide the true two-second maximum',()=>{
+  const rows=['gpu 16B 1B','ask 0 20000 2 10B'];
+  for(let i=0;i<10000;i++)rows.push(`job j${i} ${2*i} ${2*i+1} ${i===9999?7:16}B`);
+  const p=plan(rows.join('\n'));
+  assert.equal(p.best,null);
+  assert.equal(p.extra.start,19997n);
+  assert.equal(p.extra.bytes,1n);
+});

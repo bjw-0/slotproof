@@ -48,7 +48,7 @@ Choose **One byte over**. Because allocations round up, a single byte past the p
 
 When the window is exhausted, every legal start has a positive maximum deficit over its requested duration. We minimize that maximum. Moving a start left to the beginning of its current constant-load interval adds only load values already present and can remove later peaks. It therefore suffices to check interval starts. A decreasing queue tracks the maximum while each interval enters and leaves at most once, giving O(n) additional time and space. Ties keep the earliest start.
 
-The six-second oracle enumerates all legal starts to check the minimum and tie rule. Separate cases test a one-byte reduction below the required increase and a 30-digit horizon. The Lean theorems cover the original scheduling rules only.
+The six-second oracle enumerates all legal starts to check the minimum and tie rule. Separate cases test a one-byte reduction below the required increase and a 30-digit horizon. An independent test searches capacities by binary search on 600 seeded ledgers with 30-digit timestamps. It recounts jobs at each boundary and merges the forbidden start ranges, bypassing the planner’s queue. Whenever an increase is needed, it reruns the planner with that increase and again with one byte less. A 10,000-job case checks that a series of one-second gaps cannot accommodate a two-second request.
 
 ## Verification and boundaries
 
@@ -62,7 +62,7 @@ Slotproof models one device with fungible pages, fixed sizes and no preemption. 
 
 ## Optional Lean verification
 
-The JavaScript suite runs independently with the command above. With Lean 4.19.0 installed, run `lean Slotproof.lean` to check eight theorems using the standard library.
+The JavaScript suite runs independently with the command above. With Lean 4.19.0 installed, run `lean Slotproof.lean` to check 15 theorems using the standard library.
 
 - `conflict` constructs the overlapping second for each skipped start.
 - `skip` proves that every integer start in a clipped certificate row fails when the stated interval is overloaded by the request.
@@ -73,10 +73,18 @@ The JavaScript suite runs independently with the command above. With Lean 4.19.0
 - `relax` proves that a feasible start stays feasible when capacity increases, occupancy drops, the rounded request shrinks or its duration shortens.
 - `noDelay` applies that property to a checked rejection chain for the easier problem.
 
+The minimum-capacity proofs add seven results.
+
+- `needIff` proves that an increase covers the peak byte shortfall exactly when it makes the whole requested window feasible.
+- `shiftLeft` proves that a feasible job can start at the beginning of its constant-load span.
+- `pickSpec`, `betterTrans` and `scanSpec` prove that a scan minimizes the cost and chooses the earliest start among ties.
+- `minimumCapacity` combines these results. Given legal boundaries covering all allowed starts, no smaller increase works anywhere and no equally cheap start comes earlier.
+- `discardDominated` justifies removing a lower or equal deficit when a later interval has entered the window. It proves one queue operation, leaving array indexing and the full queue invariant to testing.
+
 The tests pair 1,200 seeded ledgers with these relaxations whenever the original job fits. They also split reservations at 19 different boundaries across 12 durations. Splitting preserves the answer and peak load even when the certificate has more rows. These checks adapt the idea of pairing executable properties with formal statements from [FVSpec](https://arxiv.org/abs/2606.01008).
 
 The proofs assume the load function and interval boundaries are correct. The JavaScript tests independently exercise parsing, event construction and the emitted witnesses. The Lean file does not verify the JavaScript implementation end to end.
 
 ## AI disclosure
 
-OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. The same tools helped build the independent certificate checker, chain proofs, relaxation tests and minimum-capacity calculation. No earlier project source or private data was imported.
+OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. The same tools helped build the independent certificate checker, chain proofs, relaxation tests, minimum-capacity calculation, Lean optimality proofs and independent capacity oracle. No earlier project source or private data was imported.
