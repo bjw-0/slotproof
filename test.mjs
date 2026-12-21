@@ -15,7 +15,7 @@ function embedded(id){
   return context;
 }
 const {plan,inspectStart,parse:ledgerOf,compareTimes,eventMap}=embedded('engine');
-const {checkClaim:verify}=embedded('verifier');
+const {checkClaim:verify,advanceRun}=embedded('verifier');
 const base='gpu 8B 2B\n';
 const ask='ask 0 10 3 4B';
 const solve=(jobs='')=>plan(base+jobs+'\n'+ask);
@@ -508,4 +508,27 @@ test('event sums match direct occupancy at tied 30-digit boundaries',()=>{
     assert.equal(used,direct);
   }
   assert.equal(used,0n);
+});
+
+test('run counter on eight-second prefixes with split and merged spans',()=>{
+  // Recount each second independently. Subdividing a constant-load
+  // interval must not change the earliest fit or the current run start.
+  for(let bits=0;bits<256;bits++){
+    const loads=Array.from({length:8},(_,i)=>bits>>i&1);
+    for(let d=1;d<=8;d++){
+      const fine={run:0n,found:null}, coarse={run:0n,found:null};
+      for(let end=1;end<=8;end++){
+        const total=BigInt(loads[end-1]+1);
+        advanceRun(fine,BigInt(end),total,1n,BigInt(d));
+        const prefix=loads.slice(0,end);
+        const first=prefix.findIndex((_,i)=>i+d<=end && prefix.slice(i,i+d).every(x=>x===0));
+        assert.equal(fine.found,first<0?null:BigInt(first));
+        assert.equal(fine.run,BigInt(prefix.lastIndexOf(1)+1));
+        if(end===8||loads[end]!==loads[end-1]){
+          advanceRun(coarse,BigInt(end),total,1n,BigInt(d));
+          assert.deepEqual(fine,coarse);
+        }
+      }
+    }
+  }
 });

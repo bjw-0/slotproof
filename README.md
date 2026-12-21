@@ -19,8 +19,8 @@ node --test test.mjs
 | Command | What it checks |
 | --- | --- |
 | `node coverage.mjs` | Runs the suite and checks that V8 recorded both embedded logic scripts, with no unexecuted ranges. |
-| `node mutations.mjs` | Introduces 10 planner faults and 10 verifier faults in disposable copies. |
-| `node bridge.mjs` | Uses Lean 4.19.0 on PATH to check the theorems and 49 concrete JavaScript results. |
+| `node mutations.mjs` | Introduces 10 planner faults and 14 verifier faults in disposable copies. |
+| `node bridge.mjs` | Uses Lean 4.19.0 on PATH to check the theorems and 161 concrete JavaScript results. |
 
 The HTML file is the source of truth. Tests load the engine and verifier in separate JavaScript contexts. A default Node coverage report can list no files and still show 100%. The coverage audit reads the named scripts directly from V8 data and fails if either is missing. V8 ranges vary by runtime. They exclude browser rendering and do not measure every combination of conditions.
 
@@ -100,7 +100,7 @@ Slotproof models one device with fungible pages, fixed sizes and no preemption. 
 
 ## Optional Lean verification
 
-The JavaScript suite runs independently with the command above. With Lean 4.19.0 installed, run `lean Slotproof.lean` to check 20 theorems using the standard library.
+The JavaScript suite runs independently with the command above. With Lean 4.19.0 installed, run `lean Slotproof.lean` to check 24 theorems using the standard library.
 
 - `conflict` constructs the overlapping second for each skipped start.
 - `skip` proves that every integer start in a clipped certificate row fails when the stated interval is overloaded by the request.
@@ -121,6 +121,15 @@ The minimum-capacity proofs add seven results.
 
 The verifier adds `oneByteCertificate`. Given a feasible claim, exclusion of earlier starts and failure everywhere at one byte less for a positive increase, it proves optimality and the earliest tie.
 
+Four theorems connect the counter algorithm to this certificate. The assumption is a contiguous list of nonempty intervals with correct loads covering the requested window.
+
+- `advanceSound` proves the update for one interval. Until a fit is found, every earlier start before the current free run is excluded, and that run is too short. A recorded fit survives later blockers.
+- `sweepSound` preserves that invariant through the complete list.
+- `scanRunsSpec` proves that the scan returns the earliest fit or that no legal start fits.
+- `checkedOptimal` applies this result at the proposed capacity and, when the increase is positive, at one byte less. These scans supply the exclusion premises of `oneByteCertificate`.
+
+The JavaScript tests compare every prefix of 256 eight-second load patterns across eight durations with direct enumeration, then compare split and merged representations at common boundaries.
+
 The tests pair 1,200 seeded ledgers with these relaxations whenever the original job fits. They also split reservations at 19 different boundaries across 12 durations. Splitting preserves the answer and peak load even when the certificate has more rows. These checks adapt the idea of pairing executable properties with formal statements from [FVSpec](https://arxiv.org/abs/2606.01008).
 
 ### Connecting the proofs to the program
@@ -130,10 +139,10 @@ The planner and verifier share a parser. If both round a request incorrectly, ag
 - `roundedLe` and `roundedBounds` establish that rounding up gives the smallest sufficient whole-page multiple for any positive page size. JavaScript tests check all 140 power-of-two page sizes expressible by the input grammar.
 - `eventBalance` and `eventLoad` show that arrivals through a timestamp minus releases through it equal the sum of active reservations, including simultaneous releases and arrivals.
 
-The bridge runs the actual JavaScript parser and event builder. It turns their numeric outputs into 29 rounding examples and 20 occupancy examples, then asks Lean to check equality by computation. The occupancy examples include tied boundaries and a time shift of 10²⁹ seconds. The bridge passes only decimal integers into the generated examples and removes the temporary file after checking.
+The bridge runs the actual JavaScript parser, event builder and verifier counter. Lean checks 29 rounding examples, 20 occupancy examples and 112 intermediate counter states. Each state is compared with a fresh Lean scan of its entire prefix. The occupancy examples include tied boundaries and a time shift of 10²⁹ seconds. The bridge passes only decimal integers into the generated examples and removes the temporary file after checking.
 
-The general proofs cover mathematical definitions. The examples connect those definitions to selected program executions. The browser, parsing, sort order and queue implementation still rely on tests. No end-to-end proof of the JavaScript implementation is claimed.
+The general proofs cover mathematical definitions. The examples connect those definitions to selected program executions. The browser, parsing, construction of the complete interval list, sort order and planner queue implementation still rely on tests. No end-to-end proof of the JavaScript implementation is claimed.
 
 ## AI disclosure
 
-OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. The same tools helped build the independent certificate checker, chain proofs, relaxation tests, minimum-capacity calculation, Lean optimality proofs, independent capacity oracle, start-time inspector, claim verifier, coverage audit, mutation audit and JavaScript-to-Lean checks. No earlier project source or private data was imported.
+OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. The same tools helped build the independent certificate checker, chain proofs, relaxation tests, minimum-capacity calculation, Lean optimality proofs, independent capacity oracle, start-time inspector, claim verifier, coverage audit, mutation audit and JavaScript-to-Lean checks and counter proofs. No earlier project source or private data was imported.

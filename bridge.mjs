@@ -47,6 +47,25 @@ for(const origin of [0n,10n**29n]){
     checks.push('example : ((['+jobs.join(', ')+'] : List Reservation).map (activeAt '+nat(t)+')).sum = '+nat(total)+' := by decide');
   }
 }
+// Check every intermediate counter, including resets after a completed
+// fit. Lean folds the entire prefix afresh. JS advances one span at a time.
+const verifier=read('index.html').split('<script id="verifier">')[1].split('</script>')[0];
+const advanceRun=vm.runInNewContext(verifier+'\nadvanceRun');
+for(const origin of [0n,10n**29n]){
+  for(const capacity of [8n,9n])for(const duration of [1n,3n,5n,12n]){
+    const state={run:origin,found:null}, prefix=[];
+    for(const [offset,load] of [[1n,8n],[3n,4n],[4n,5n],[6n,6n],[9n,1n],[11n,0n],[12n,8n]]){
+      const end=origin+offset;
+      advanceRun(state,end,load+4n,capacity,duration);
+      prefix.push('⟨'+nat(end)+', '+nat(load)+'⟩');
+      const found=state.found===null?'none':'some '+nat(state.found);
+      checks.push('example : (['+prefix.join(', ')+'] : List Span).foldl (advance '+
+        nat(capacity)+' 4 '+nat(duration)+') ⟨'+nat(origin)+', none⟩ = ⟨'+
+        nat(state.run)+', '+found+'⟩ := by decide');
+    }
+  }
+}
+
 const dir=mkdtempSync(join(tmpdir(),'slotproof-lean-'));
 try{
   const path=join(dir,'Bridge.lean');

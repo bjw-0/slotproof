@@ -7,15 +7,19 @@ import assert from 'node:assert/strict';
 
 const html=readFileSync(new URL('index.html',import.meta.url),'utf8');
 const verifierEdits=[
-  ['exact fit treated as conflict','total>capacity+extra','total>=capacity+extra'],
-  ['wrong cheaper threshold','total>=capacity+extra','total>capacity+extra'],
-  ['exact gap rejected','end-run>=duration','end-run>duration'],
-  ['late start accepted','if(first!==start)','if(false)'],
-  ['minimality skipped','extra>0n && cheaper!==null','false'],
+  ['exact fit treated as conflict','total > capacity) state.run','total >= capacity) state.run'],
+  ['wrong cheaper threshold','proposed - 1n, duration','proposed, duration'],
+  ['exact gap rejected','end - state.run >= duration','end - state.run > duration'],
+  ['late start accepted','if(current.found!==start)','if(false)'],
+  ['minimality skipped','smaller.found!==null','false'],
   ['conflict ignored','if(conflict!==null)','if(false)'],
   ['acquisition before release','releases[b].end<=arrivals[a].start','releases[b].end<arrivals[a].start'],
   ['miss last interval','  interval(until);',''],
   ['accept outside window','start<from||start+duration>until','start<from||start>until'],
+  ['erase a prior success','state.run = end;', '{state.run = end;state.found = null;}'],
+  ['claim an incomplete slot','end - state.run >= duration','end - state.run >= duration - 1n'],
+  ['reset one second early','state.run = end;', 'state.run = end - 1n;'],
+  ['skip one-byte checks','if (extra > 0n) advanceRun','if (extra > 1n) advanceRun'],
   ['forget reserved bytes','const total=load+size;','const total=size;']
 ];
 const engineEdits=[

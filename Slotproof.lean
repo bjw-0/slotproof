@@ -291,4 +291,126 @@ theorem eventLoad (jobs : List Reservation) (t : Nat) :
   rw [eventBalance]
   omega
 
+-- A span gives its exclusive end and the existing load since the prior end.
+structure Span where
+  stop : Nat
+  load : Nat
+
+def Covers (used : Nat → Nat) (limit : Nat) : Nat → List Span → Prop
+  | atTime, [] => atTime = limit
+  | atTime, x :: xs =>
+    atTime < x.stop ∧ (∀ t, atTime ≤ t → t < x.stop → used t = x.load) ∧
+    Covers used limit x.stop xs
+
+structure Counter where
+  run : Nat
+  found : Option Nat
+  deriving DecidableEq
+
+def advance (cap size d : Nat) (c : Counter) (x : Span) : Counter :=
+  if x.load + size > cap then ⟨x.stop, c.found⟩
+  else if c.found = none ∧ d ≤ x.stop - c.run then ⟨c.run, some c.run⟩
+  else c
+
+def EarliestBy (used : Nat → Nat) (cap size d first edge win : Nat) : Prop :=
+  first ≤ win ∧ win + d ≤ edge ∧ Fits used cap size d win ∧
+  ∀ s, first ≤ s → s < win → ¬ Fits used cap size d s
+
+-- Before success, every start before run is impossible. The remaining
+-- suffix fits pointwise but is too short. After success the answer is fixed.
+def Sound (used : Nat → Nat) (cap size d first edge : Nat) (c : Counter) : Prop :=
+  match c.found with
+  | some w => EarliestBy used cap size d first edge w
+  | none => first ≤ c.run ∧ c.run ≤ edge ∧ edge < c.run + d ∧
+    (∀ s, first ≤ s → s < c.run → ¬ Fits used cap size d s) ∧
+    (∀ t, c.run ≤ t → t < edge → used t + size ≤ cap)
+
+theorem advanceSound {used : Nat → Nat} {cap size d first edge : Nat}
+    {c : Counter} {x : Span} (pos : 0 < d) (order : edge < x.stop)
+    (flat : ∀ t, edge ≤ t → t < x.stop → used t = x.load)
+    (inv : Sound used cap size d first edge c) :
+    Sound used cap size d first x.stop (advance cap size d c x) := by
+  rcases c with ⟨r, _ | w⟩
+  · change first ≤ r ∧ r ≤ edge ∧ edge < r + d ∧ _ at inv
+    obtain ⟨lo, hi, short, rejected, free⟩ := inv
+    by_cases blocked : x.load + size > cap
+    · simp only [advance, if_pos blocked, Sound]
+      refine ⟨by omega, Nat.le_refl _, by omega, ?_, by intros; omega⟩
+      intro s legal before fits
+      by_cases old : s < r
+      · exact rejected s legal old fits
+      obtain ⟨a,b,f,g⟩ := conflict r s edge x.stop d pos order short (by omega) before
+      have ok := fits _ a b
+      rw [flat _ f g] at ok
+      omega
+    · have extended : ∀ t, r ≤ t → t < x.stop → used t + size ≤ cap := by
+        intro t left right
+        by_cases prior : t < edge
+        · exact free t left prior
+        rw [flat t (by omega) right]
+        omega
+      by_cases enough : d ≤ x.stop - r
+      · simp only [advance, if_neg blocked, enough, and_self, if_true, Sound, EarliestBy]
+        exact ⟨lo, by omega, fun t left right => extended t left (by omega), rejected⟩
+      · simp only [advance, if_neg blocked, enough, and_false, if_false, Sound]
+        exact ⟨lo, by omega, by omega, rejected, extended⟩
+  · change EarliestBy used cap size d first edge w at inv
+    obtain ⟨lo, hi, fit, earlier⟩ := inv
+    have kept : EarliestBy used cap size d first x.stop w :=
+      ⟨lo, by omega, fit, earlier⟩
+    by_cases blocked : x.load + size > cap <;> simp [advance, blocked, Sound] <;> exact kept
+
+theorem sweepSound {used : Nat → Nat} {cap size d first edge limit : Nat}
+    {c : Counter} {xs : List Span} (pos : 0 < d)
+    (trace : Covers used limit edge xs)
+    (inv : Sound used cap size d first edge c) :
+    Sound used cap size d first limit (xs.foldl (advance cap size d) c) := by
+  induction xs generalizing edge c with
+  | nil =>
+    change edge = limit at trace
+    subst edge
+    exact inv
+  | cons x xs ih =>
+    rw [Covers] at trace
+    exact ih trace.2.2 (advanceSound pos trace.1 trace.2.1 inv)
+
+def scanRuns (cap size d first : Nat) (xs : List Span) : Option Nat :=
+  (xs.foldl (advance cap size d) ⟨first, none⟩).found
+
+theorem scanRunsSpec {used : Nat → Nat} {size d first limit : Nat}
+    {xs : List Span} (cap : Nat) (pos : 0 < d)
+    (trace : Covers used limit first xs) :
+    match scanRuns cap size d first xs with
+    | some w => EarliestBy used cap size d first limit w
+    | none => ∀ s, first ≤ s → s + d ≤ limit → ¬ Fits used cap size d s := by
+  have init : Sound used cap size d first first ⟨first, none⟩ :=
+    by simp [Sound, pos]; constructor <;> intros <;> omega
+  have inv := sweepSound pos trace init
+  unfold scanRuns
+  unfold Sound at inv
+  split at inv
+  · exact inv
+  · obtain ⟨_, _, short, earlier, _⟩ := inv
+    intro s lo hi
+    exact earlier s lo (by omega)
+
+-- The two scans now supply the exclusion premises of oneByteCertificate.
+theorem checkedOptimal {used : Nat → Nat} {cap size d first limit win extra : Nat}
+    {xs : List Span} (pos : 0 < d) (room : first + d ≤ limit)
+    (trace : Covers used limit first xs)
+    (found : scanRuns (cap + extra) size d first xs = some win)
+    (cheaper : 0 < extra → scanRuns (cap + extra - 1) size d first xs = none) :
+    first ≤ win ∧ win ≤ limit - d ∧ Fits used (cap + extra) size d win ∧
+    ∀ s b, first ≤ s → s ≤ limit - d → Fits used (cap + b) size d s →
+      extra ≤ b ∧ (extra = b → win ≤ s) := by
+  have primary := scanRunsSpec (size := size) (cap + extra) pos trace
+  rw [found] at primary
+  change EarliestBy used (cap + extra) size d first limit win at primary
+  obtain ⟨lo, hi, fits, earlier⟩ := primary
+  refine oneByteCertificate ⟨lo, by omega⟩ fits earlier ?_
+  intro positive s lower upper
+  have secondary := scanRunsSpec (size := size) (cap + extra - 1) pos trace
+  rw [cheaper positive] at secondary
+  exact secondary s lower (by omega)
+
 end Slotproof

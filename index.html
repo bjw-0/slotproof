@@ -157,6 +157,14 @@ function plan(source) {
 </script>
 <script id="verifier">
 'use strict';
+// Slotproof.advance in Lean. A blocked span resets the unfinished run.
+// The earliest completed fit survives all later spans.
+function advanceRun(state, end, total, capacity, duration) {
+  if (total > capacity) state.run = end;
+  else if (state.found === null && end - state.run >= duration)
+    state.found = state.run;
+}
+
 // Independent of plan, its event map, rejection rows and maximum queue.
 // Inputs are parsed reservations plus the two numbers being challenged.
 function checkClaim(ledger,startText,extraText) {
@@ -177,18 +185,17 @@ function checkClaim(ledger,startText,extraText) {
   }
   const arrivals=ordered('start'), releases=ordered('end');
   let a=0, b=0, load=0n, previous=from;
-  let run=from, cheaperRun=from, first=null, cheaper=null, conflict=null;
+  const proposed = capacity + extra;
+  const current = {run:from, found:null};
+  const smaller = {run:from, found:null};
+  let conflict = null;
   function interval(end){
     if(end<=previous)return;
     const total=load+size;
-    if(total>capacity+extra){
-      if(conflict===null && previous<start+duration && end>start)
-        conflict=previous>start?previous:start;
-      run=end;
-    }else if(first===null && end-run>=duration)first=run;
-    // If one byte less never fits, monotonicity rules out every smaller increase.
-    if(total>=capacity+extra)cheaperRun=end;
-    else if(cheaper===null && end-cheaperRun>=duration)cheaper=cheaperRun;
+    if(total > proposed && conflict===null && previous<start+duration && end>start)
+      conflict=previous>start?previous:start;
+    advanceRun(current, end, total, proposed, duration);
+    if (extra > 0n) advanceRun(smaller, end, total, proposed - 1n, duration);
     previous=end;
   }
   while(a<jobs.length||b<jobs.length){
@@ -201,9 +208,9 @@ function checkClaim(ledger,startText,extraText) {
   }
   interval(until);
   if(conflict!==null)return {ok:false,reason:'Conflict at '+conflict+' s with the proposed capacity.'};
-  if(extra>0n && cheaper!==null)
-    return {ok:false,reason:'One byte less already works at '+cheaper+' s.'};
-  if(first!==start)return {ok:false,reason:'An earlier start works at '+first+' s.'};
+  if(smaller.found!==null)
+    return {ok:false,reason:'One byte less already works at '+smaller.found+' s.'};
+  if(current.found!==start)return {ok:false,reason:'An earlier start works at '+current.found+' s.'};
   return {ok:true,reason:extra===0n?'Earliest fit on the original device.':
     'Earliest fit confirmed. One byte less fails at every legal start.'};
 }
