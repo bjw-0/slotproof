@@ -5,8 +5,17 @@ import vm from 'node:vm';
 
 // Exercise the very script that ships, without maintaining a second implementation.
 const html=readFileSync(new URL('./index.html',import.meta.url),'utf8');
-const engine=html.split('<script id="engine">')[1].split('</script>')[0];
-const plan=vm.runInNewContext(engine+'\nplan');
+// Give V8 stable source names. Keep the two scripts in separate realms.
+function embedded(id){
+  const marker='<script id="'+id+'">';
+  assert.equal(html.split(marker).length,2,'Expected one '+id+' script');
+  const source=html.split(marker)[1].split('</script>')[0];
+  const context=vm.createContext({});
+  vm.runInContext(source,context,{filename:id+'.js'});
+  return context;
+}
+const {plan,inspectStart,parse:ledgerOf,compareTimes,eventMap}=embedded('engine');
+const {checkClaim:verify}=embedded('verifier');
 const base='gpu 8B 2B\n';
 const ask='ask 0 10 3 4B';
 const solve=(jobs='')=>plan(base+jobs+'\n'+ask);
@@ -363,7 +372,6 @@ test('10,000 short valleys cannot hide the true two-second maximum',()=>{
   assert.equal(p.extra.bytes,1n);
 });
 
-const inspectStart=vm.runInNewContext(engine+'\ninspectStart');
 test('inspect distinguishes first conflict from peak and respects release boundaries',()=>{
   const p=plan('gpu 10B 1B\njob a 0 5 7B\njob b 5 7 9B\njob c 7 8 10B\nask 0 10 4 4B');
   const r=inspectStart(p,'3');
@@ -414,10 +422,6 @@ test('inspect every legal start against the six-second oracle',()=>{
   assert.equal(checked,61236);
 });
 
-// Load the verifier in a separate realm with no access to the planner.
-const checker=html.split('<script id="verifier">')[1].split('</script>')[0];
-const verify=vm.runInNewContext(checker+'\ncheckClaim');
-const ledgerOf=vm.runInNewContext(engine+'\nparse');
 
 test('challenge reports a conflict, earlier start or cheaper alternative',()=>{
   const l=ledgerOf(base+'job load 0 3 8B\n'+ask);
@@ -467,4 +471,41 @@ test('every start and every plausible byte increase on all four-second traces',(
     }
   }
   assert.equal(claims,24300);
+});
+
+test('page rounding uses the smallest whole allocation across all encodable powers',()=>{
+  // A 30-digit TiB value can express powers through 2^139 bytes.
+  for(let exponent=0;exponent<=139;exponent++){
+    const unit=exponent<40?'B':'TiB';
+    const scale=unit==='B'?1n:1024n**4n;
+    const page=1n<<BigInt(exponent), count=page/scale;
+    for(const n of [count-1n,count,count+1n]){
+      if(n===0n)continue;
+      const ledger=ledgerOf('gpu '+count+unit+' '+count+unit+'\njob x 0 1 '+n+unit+'\nask 0 1 1 '+n+unit);
+      // Characterize the result without repeating the ceiling formula.
+      for(const actual of [ledger.size,ledger.jobs[0].size]){
+        assert.equal(actual%page,0n);
+        assert.ok(n*scale<=actual && actual<n*scale+page);
+      }
+    }
+  }
+});
+
+test('event sums match direct occupancy at tied 30-digit boundaries',()=>{
+  const origin=10n**29n;
+  assert.equal(compareTimes(origin,origin),0);
+  assert.equal(compareTimes(origin,origin+1n),-1);
+  assert.equal(compareTimes(origin+1n,origin),1);
+  const jobs=Array.from({length:256},(_,i)=>{
+    const start=origin+BigInt(i%19);
+    return {start,end:start+BigInt(i%7+1),size:BigInt(i+1)};
+  });
+  const changes=eventMap(jobs,origin+3n,origin+30n);
+  let used=0n;
+  for(let t=origin;t<=origin+30n;t++){
+    used+=changes.get(t)??0n;
+    const direct=jobs.reduce((sum,j)=>sum+(j.start<=t&&t<j.end?j.size:0n),0n);
+    assert.equal(used,direct);
+  }
+  assert.equal(used,0n);
 });

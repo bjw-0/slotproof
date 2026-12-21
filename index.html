@@ -8,12 +8,20 @@
 function requirePlan(condition, reason) {
   if (!condition) throw new Error(reason);
 }
-function number(token, line, memory = false) {
+const byteScale = Object.freeze({
+  B: 1n, KiB: 1024n, MiB: 1024n**2n, GiB: 1024n**3n, TiB: 1024n**4n
+});
+
+// Slotproof.rounded in Lean uses the same ceiling division for positive pages.
+function rounded(bytes, page) {
+  return ((bytes + page - 1n) / page) * page;
+}
+
+function readQuantity(token, line, memory = false) {
   const parts = /^(0|[1-9][0-9]{0,29})(B|KiB|MiB|GiB|TiB)?$/.exec(token);
   requirePlan(parts && Boolean(parts[2]) === memory, 'Line ' + line +
     (memory ? ' needs an integer with a binary unit (e.g. 12GiB).' : ' needs unsigned integer seconds.'));
-  const units = {B:1n, KiB:1024n, MiB:1024n**2n, GiB:1024n**3n, TiB:1024n**4n};
-  return BigInt(parts[1]) * (memory ? units[parts[2]] : 1n);
+  return BigInt(parts[1]) * (memory ? byteScale[parts[2]] : 1n);
 }
 function parse(source) {
   requirePlan(typeof source==='string' && source.length<=524288, 'Expected text up to 524288 characters.');
@@ -27,8 +35,8 @@ function parse(source) {
     if (!row || row.startsWith('#')) continue;
     const [tag,...args]=row.split(/[ \t]+/);
     const check=(ok,msg)=>requirePlan(ok,'Line '+line+' — '+msg);
-    const sec=k=>number(args[k],line);
-    const mem=k=>number(args[k],line,true);
+    const sec=k=>readQuantity(args[k],line);
+    const mem=k=>readQuantity(args[k],line,true);
     if (tag==='gpu') {
       check(!capacity && args.length===2,'expected one gpu CAPACITY PAGE header');
       capacity=mem(0); page=mem(1);
@@ -40,7 +48,7 @@ function parse(source) {
     const allocate=k=>{
       const bytes=mem(k);
       check(bytes>0n,'zero allocations are invalid');
-      return ((bytes+page-1n)/page)*page;
+      return rounded(bytes, page);
     };
     if (tag==='job') {
       check(args.length===4,'expected job ID START END SIZE');
@@ -102,15 +110,25 @@ function inspectStart(p,token) {
   return {start,end,at,peak,firstConflict,headroom,available,active};
 }
 
-function plan(source) {
-  const p=parse(source);
-  const {capacity,jobs,from,until,duration,size}=p;
+// Keep timestamps exact beyond 2^53. Equal boundaries share a single map key.
+function compareTimes(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function eventMap(jobs, from, until) {
   const changes=new Map([[from,0n],[until,0n]]);
   const add=(t,n)=>changes.set(t,(changes.get(t)||0n)+n);
   for (const job of jobs) {
     add(job.start,job.size); add(job.end,-job.size);
   }
-  const times=[...changes.keys()].sort((a,b)=>a<b?-1:a>b?1:0);
+  return changes;
+}
+
+function plan(source) {
+  const p=parse(source);
+  const {capacity,jobs,from,until,duration,size}=p;
+  const changes=eventMap(jobs,from,until);
+  const times=[...changes.keys()].sort(compareTimes);
   let used=0n, peak=0n, best=null, cursor=from;
   const spans=[], proof=[];
   for (let i=0;i<times.length-1;i++) {

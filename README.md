@@ -14,6 +14,16 @@ Run the suite in a clean checkout with Node.js 22 or 24.
 node --test test.mjs
 ```
 
+### Optional audits
+
+| Command | What it checks |
+| --- | --- |
+| `node coverage.mjs` | Runs the suite and checks that V8 recorded both embedded logic scripts, with no unexecuted ranges. |
+| `node mutations.mjs` | Introduces 10 planner faults and 10 verifier faults in disposable copies. |
+| `node bridge.mjs` | Uses Lean 4.19.0 on PATH to check the theorems and 49 concrete JavaScript results. |
+
+The HTML file is the source of truth. Tests load the engine and verifier in separate JavaScript contexts. A default Node coverage report can list no files and still show 100%. The coverage audit reads the named scripts directly from V8 data and fails if either is missing. V8 ranges vary by runtime. They exclude browser rendering and do not measure every combination of conditions.
+
 ## Try to fool the verifier
 
 Open **Challenge the answer** below the result. The two fields claim the smallest increase in device capacity and the earliest start possible with that increase. Changing them leaves the original schedule intact.
@@ -34,7 +44,7 @@ The verifier shares the ledger parser and its rounding rules. It independently s
 
 The verifier only receives parsed reservations and the two claimed numbers. It checks the decision, leaving the displayed rejection rows to the certificate tests. It takes O(n log n) time and O(n) memory. The tests load it in isolation without the planner and compare 24,300 claims with per-second enumeration on a four-second grid. They also try the correct increase and one extra byte on each of 600 larger schedules.
 
-For an optional mutation audit, run `node mutations.mjs`. It runs four verifier tests on an unchanged copy and then on ten temporary copies with one deliberate fault each. Examples include swapping release order and dropping the last interval. This measures detection of those ten selected faults only. The script cleans up its temporary directory.
+The mutation audit runs four focused tests per group against an unchanged baseline, then repeats with each selected fault. For example, a change from ≤ to < at a release tie can reject a legal handoff. Detecting the selected faults leaves other possible mistakes untested.
 
 ## A gap that looks big enough
 
@@ -90,7 +100,7 @@ Slotproof models one device with fungible pages, fixed sizes and no preemption. 
 
 ## Optional Lean verification
 
-The JavaScript suite runs independently with the command above. With Lean 4.19.0 installed, run `lean Slotproof.lean` to check 16 theorems using the standard library.
+The JavaScript suite runs independently with the command above. With Lean 4.19.0 installed, run `lean Slotproof.lean` to check 20 theorems using the standard library.
 
 - `conflict` constructs the overlapping second for each skipped start.
 - `skip` proves that every integer start in a clipped certificate row fails when the stated interval is overloaded by the request.
@@ -113,8 +123,17 @@ The verifier adds `oneByteCertificate`. Given a feasible claim, exclusion of ear
 
 The tests pair 1,200 seeded ledgers with these relaxations whenever the original job fits. They also split reservations at 19 different boundaries across 12 durations. Splitting preserves the answer and peak load even when the certificate has more rows. These checks adapt the idea of pairing executable properties with formal statements from [FVSpec](https://arxiv.org/abs/2606.01008).
 
-The proofs assume the load function and interval boundaries are correct. The JavaScript tests independently exercise parsing, event construction and the emitted witnesses. The Lean file does not verify the JavaScript implementation end to end.
+### Connecting the proofs to the program
+
+The planner and verifier share a parser. If both round a request incorrectly, agreement between them gives little protection. Two additional pairs of theorems address shared assumptions.
+
+- `roundedLe` and `roundedBounds` establish that rounding up gives the smallest sufficient whole-page multiple for any positive page size. JavaScript tests check all 140 power-of-two page sizes expressible by the input grammar.
+- `eventBalance` and `eventLoad` show that arrivals through a timestamp minus releases through it equal the sum of active reservations, including simultaneous releases and arrivals.
+
+The bridge runs the actual JavaScript parser and event builder. It turns their numeric outputs into 29 rounding examples and 20 occupancy examples, then asks Lean to check equality by computation. The occupancy examples include tied boundaries and a time shift of 10²⁹ seconds. The bridge passes only decimal integers into the generated examples and removes the temporary file after checking.
+
+The general proofs cover mathematical definitions. The examples connect those definitions to selected program executions. The browser, parsing, sort order and queue implementation still rely on tests. No end-to-end proof of the JavaScript implementation is claimed.
 
 ## AI disclosure
 
-OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. The same tools helped build the independent certificate checker, chain proofs, relaxation tests, minimum-capacity calculation, Lean optimality proofs, independent capacity oracle, start-time inspector, claim verifier and mutation audit. No earlier project source or private data was imported.
+OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. The same tools helped build the independent certificate checker, chain proofs, relaxation tests, minimum-capacity calculation, Lean optimality proofs, independent capacity oracle, start-time inspector, claim verifier, coverage audit, mutation audit and JavaScript-to-Lean checks. No earlier project source or private data was imported.

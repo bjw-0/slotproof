@@ -243,4 +243,52 @@ theorem oneByteCertificate {used : Nat → Nat} {cap size d first last win extra
     subst b
     exact Nat.le_of_not_lt (fun earlier => noEarlier s lo earlier feasible)
 
+-- Both the planner and the verifier rely on per-job ceiling division.
+def rounded (bytes page : Nat) : Nat := ((bytes + page - 1) / page) * page
+
+theorem roundedLe (bytes page k : Nat) (pos : 0 < page) :
+    rounded bytes page ≤ k * page ↔ bytes ≤ k * page := by
+  unfold rounded
+  rw [Nat.mul_le_mul_right_iff pos, Nat.div_le_iff_le_mul pos]
+  omega
+
+theorem roundedBounds (bytes page : Nat) (pos : 0 < page) :
+    bytes ≤ rounded bytes page ∧ rounded bytes page < bytes + page := by
+  have lo := (roundedLe bytes page ((bytes + page - 1) / page) pos).mp (Nat.le_refl _)
+  have hi := (Nat.le_div_iff_mul_le pos).mp (Nat.le_refl ((bytes + page - 1) / page))
+  unfold rounded
+  omega
+
+-- The aggregate of all arrivals through a second equals the aggregate
+-- released through that second plus the direct half-open occupancy.
+structure Reservation where
+  start : Nat
+  stop : Nat
+  bytes : Nat
+  valid : start < stop
+
+def arrivalsAt (t : Nat) (j : Reservation) := if j.start ≤ t then j.bytes else 0
+def releasesAt (t : Nat) (j : Reservation) := if j.stop ≤ t then j.bytes else 0
+def activeAt (t : Nat) (j : Reservation) :=
+  if j.start ≤ t ∧ t < j.stop then j.bytes else 0
+
+theorem eventBalance (jobs : List Reservation) (t : Nat) :
+    (jobs.map (arrivalsAt t)).sum =
+      (jobs.map (releasesAt t)).sum + (jobs.map (activeAt t)).sum := by
+  induction jobs with
+  | nil => simp
+  | cons j jobs ih =>
+    have single : arrivalsAt t j = releasesAt t j + activeAt t j := by
+      have valid := j.valid
+      unfold arrivalsAt releasesAt activeAt
+      split <;> split <;> split <;> omega
+    simp only [List.map_cons, List.sum_cons]
+    omega
+
+theorem eventLoad (jobs : List Reservation) (t : Nat) :
+    (jobs.map (arrivalsAt t)).sum - (jobs.map (releasesAt t)).sum =
+      (jobs.map (activeAt t)).sum := by
+  rw [eventBalance]
+  omega
+
 end Slotproof
