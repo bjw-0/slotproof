@@ -67,6 +67,12 @@ test('independent exhaustive oracle checks minimality and every rejection certif
       const starts=Array.from({length:7-duration},(_,i)=>i);
       const first=starts.find(i=>excess.slice(i,i+duration).every(n=>n<=0));
       assert.equal(p.best,first===undefined?null:BigInt(first));
+      const needs=starts.map(i=>Math.max(...excess.slice(i,i+duration)));
+      const minimum=Math.min(...needs);
+      if (first===undefined) {
+        assert.equal(p.extra.bytes,BigInt(minimum));
+        assert.equal(p.extra.start,BigInt(needs.indexOf(minimum)));
+      } else assert.equal(p.extra,null);
       const reject=[];
       for(const w of p.proof){
         for(let i=Number(w.first);i<=Number(w.through);i++){
@@ -250,4 +256,24 @@ test('splitting a reservation at a touching endpoint preserves occupancy',()=>{
     auditCertificate(a);
     auditCertificate(b);
   }
+});
+
+test('minimum capacity repairs a rejected window and one byte less fails',()=>{
+  const run=cap=>plan('gpu '+cap+'B 4B\njob a 0 7 12B\njob b 7 10 8B\njob c 10 12 12B\nask 2 12 3 7B');
+  const p=run(13n);
+  assert.equal(p.best,null);
+  assert.equal(p.extra.bytes,3n);
+  assert.equal(p.extra.start,7n);
+  assert.equal(run(13n+p.extra.bytes).best,p.extra.start);
+  assert.equal(run(12n+p.extra.bytes).best,null);
+});
+
+test('a short valley cannot lower the required capacity, even at 30 digits',()=>{
+  const t=10n**29n;
+  const p=plan(`gpu 8B 1B
+job a 0 ${t} 7B
+job b ${t+1n} ${t+6n} 5B
+ask 0 ${t+6n} 3 9B`);
+  assert.equal(p.extra.bytes,6n);
+  assert.equal(p.extra.start,t);
 });

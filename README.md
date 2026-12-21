@@ -42,6 +42,14 @@ Group allocation and release deltas by timestamp, including both bounds of the r
 
 Sorting dominates at O(n log n) time with O(n) storage. All scheduling arithmetic uses BigInt. Only the diagram scales to floating-point pixels. Subpixel spans can disappear, so use the interval ledger for exact values.
 
+## How much more memory would make it fit?
+
+Choose **One byte over**. Because allocations round up, a single byte past the page boundary forces another 2 MiB page. Slotproof reports the smallest increase in physical capacity and the earliest slot it unlocks. Existing reservations and the page size stay fixed.
+
+When the window is exhausted, every legal start has a positive maximum deficit over its requested duration. We minimize that maximum. Moving a start left to the beginning of its current constant-load interval adds only load values already present and can remove later peaks. It therefore suffices to check interval starts. A decreasing queue tracks the maximum while each interval enters and leaves at most once, giving O(n) additional time and space. Ties keep the earliest start.
+
+The six-second oracle enumerates all legal starts to check the minimum and tie rule. Separate cases test a one-byte reduction below the required increase and a 30-digit horizon. The Lean theorems cover the original scheduling rules only.
+
 ## Verification and boundaries
 
 The test file loads the embedded engine directly. An independent oracle enumerates all 729 six-second traces over three loads, all six durations and four job sizes. For all 17,496 cases it compares earliest placement with a per-second scan and checks the complete rejected prefix, overlap witnesses and deficits. Other tests cover touching endpoints, rounding, input order, a huge horizon, invalid tokens, out-of-window overload and the 10,000-job cutoff. The oracle is exhaustive only over that finite grid.
@@ -71,4 +79,4 @@ The proofs assume the load function and interval boundaries are correct. The Jav
 
 ## AI disclosure
 
-OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. The same tools helped build the independent certificate checker, chain proofs and relaxation tests. No earlier project source or private data was imported.
+OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. The same tools helped build the independent certificate checker, chain proofs, relaxation tests and minimum-capacity calculation. No earlier project source or private data was imported.

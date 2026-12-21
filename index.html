@@ -60,6 +60,26 @@ function parse(source) {
   requirePlan(capacity && query,'Provide both gpu and ask rows.');
   return {capacity,page,jobs,...query};
 }
+// For each possible start, the largest deficit in its window is the extra
+// capacity needed. Moving right within one span can only add blockers, so
+// checking span starts suffices. Keep a decreasing queue of live deficits.
+function upgrade(spans,duration,until) {
+  const queue=[];
+  let left=0, right=0, choice=null;
+  for (const {start} of spans) {
+    if (start+duration>until) break;
+    while (left<queue.length && queue[left].end<=start) left++;
+    while (right<spans.length && spans[right].start<start+duration) {
+      const span=spans[right++];
+      while (left<queue.length && queue.at(-1).deficit<=span.deficit) queue.pop();
+      queue.push(span);
+    }
+    const bytes=queue[left].deficit;
+    if (!choice || bytes<choice.bytes) choice={bytes,start};
+  }
+  return choice;
+}
+
 function plan(source) {
   const p=parse(source);
   const {capacity,jobs,from,until,duration,size}=p;
@@ -91,7 +111,8 @@ function plan(source) {
     }
   }
   if (best===null && cursor+duration<=until) best=cursor;
-  return {...p,peak,spans,proof,best};
+  const extra=best===null ? upgrade(spans,duration,until) : null;
+  return {...p,peak,spans,proof,best,extra};
 }
 </script>
 <style>
@@ -192,6 +213,10 @@ function run(){
   el('status').className=ok?'':'bad';
   text('answer',ok?p.best+' s → '+(p.best+p.duration)+' s':'No feasible start');
   text('metrics',p.jobs.length+' existing jobs · '+p.size.toLocaleString('en-US')+' B requested after rounding');
+  if (p.extra) {
+    const {bytes,start}=p.extra;
+    row('metrics','Minimum extra capacity · '+bytes.toLocaleString('en-US')+' B. With that increase, the first slot is '+start+' s → '+(start+p.duration)+' s.');
+  }
   for(const key of ['from','until'])text(key,p[key]+' s');
   text('proof','');text('exact','');
   if(!p.proof.length)row('proof','The first permitted second already works.');
