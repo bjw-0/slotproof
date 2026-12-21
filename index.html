@@ -80,6 +80,28 @@ function upgrade(spans,duration,until) {
   return choice;
 }
 
+// Inspect a specific legal start, including ones inside a load span.
+// A tied peak uses its first second. Job IDs follow ledger order.
+function inspectStart(p,token) {
+  const last=p.until-p.duration;
+  requirePlan(typeof token==='string' && /^(0|[1-9][0-9]{0,29})$/.test(token),
+    'Enter an unsigned whole second with no leading zeros.');
+  const start=BigInt(token), end=start+p.duration;
+  requirePlan(start>=p.from && start<=last,'Choose a start from '+p.from+' through '+last+' s.');
+  let at=start, peak=-1n, firstConflict=null;
+  for(const s of p.spans){
+    if(s.end<=start)continue;
+    if(s.start>=end)break;
+    const t=s.start>start?s.start:start;
+    if(s.deficit>0n && firstConflict===null)firstConflict=t;
+    if(s.used>peak){peak=s.used;at=t;}
+  }
+  const headroom=p.capacity-peak-p.size;
+  const available=headroom>0n?headroom/p.page*p.page:0n;
+  const active=p.jobs.filter(j=>j.start<=at && at<j.end);
+  return {start,end,at,peak,firstConflict,headroom,available,active};
+}
+
 function plan(source) {
   const p=parse(source);
   const {capacity,jobs,from,until,duration,size}=p;
@@ -144,6 +166,16 @@ canvas{display:block;width:100%;height:168px;background:#f5f5ef;margin:14px 0 4p
 #times span{min-width:0}#times span:last-child{text-align:right}
 code{background:#edf1eb;padding:2px}footer{font-size:13px;color:#516869}
 @media(max-width:800px){main{display:block}section{margin:14px 0;padding:16px}button{padding:8px 10px}}
+#inspect{margin-top:18px;padding:14px;border-radius:10px;background:#eff4ed}
+#inspect label{display:block;margin-bottom:8px}
+#inspect input{min-width:0;width:100%;font:16px monospace;border:1px solid #a9b5b5;border-radius:8px;padding:8px}
+#inspect button{flex:none;white-space:nowrap;background:#17373c;color:white}
+#inspect button:hover{background:#246862}
+#inspect>div:first-of-type{display:flex;gap:8px}
+#limits{font-size:13px;color:#48605b;margin-top:5px}
+#finding{margin-top:10px;font-size:14px}
+#active,#exact{max-height:220px;overflow:auto}
+#finding strong{display:block;margin-bottom:4px}
 </style></head><body>
 <header><strong>▥ &nbsp;Slotproof</strong><small>Single GPU &nbsp; / &nbsp; Offline</small></header>
 <h1>When will this job fit?</h1>
@@ -167,6 +199,12 @@ The request must finish by <em>until</em>.</details>
 <div id="times"><span id="from"></span><span id="until"></span></div>
 <div class="legend"><span><i style="background:#246862"></i>Reserved</span>
 <span><i style="background:#ed774c"></i>Would exceed</span><span><i style="background:#afdb46"></i>New job</span></div>
+<form id="inspect">
+<label for="second">Try a start time in seconds</label>
+<div><input id="second" inputmode="numeric" autocomplete="off" aria-describedby="limits"><button type="submit">Inspect</button></div>
+<div id="limits"></div><div id="finding" role="status"></div>
+<details id="jobs" hidden><summary id="jobcount"></summary><div id="active"></div></details>
+</form>
 <h3>Why no earlier start?</h3><div id="proof"></div>
 <details><summary>Exact intervals and rounded bytes</summary><div id="exact"></div></details>
 </div></section></main>
@@ -202,6 +240,32 @@ function draw(p){
 function row(target,msg){
   const r=document.createElement('div');r.textContent=msg;el(target).append(r);
 }
+const bytes=n=>n.toLocaleString('en-US')+' B';
+function inspect(p){
+  const jobs=el('jobs');
+  jobs.hidden=true;jobs.open=false;
+  text('active','');text('finding','');
+  let r;
+  try{r=inspectStart(p,el('second').value)}
+  catch(e){text('finding',e.message);return}
+  const label=document.createElement('strong');
+  label.textContent=(r.firstConflict===null?'Fits':'Blocked')+' · ['+r.start+', '+r.end+') s';
+  el('finding').append(label);
+  if(r.firstConflict===null){
+    row('finding',bytes(r.available)+' still allocatable in whole pages throughout this slot.');
+  }else{
+    row('finding','First conflict at '+r.firstConflict+' s. This start needs '+bytes(-r.headroom)+' more capacity.');
+  }
+  row('finding','Peak existing load at '+r.at+' s · '+bytes(r.peak)+'.');
+  if(r.active.length){
+    text('jobcount','Existing jobs at '+r.at+' s ('+r.active.length+')');
+    jobs.hidden=false;
+    jobs.ontoggle=()=>{
+      if(jobs.open && !el('active').firstChild)
+        for(const j of r.active)row('active',j.id+' · '+bytes(j.size)+' · ['+j.start+', '+j.end+')');
+    };
+  }else jobs.ontoggle=null;
+}
 function run(){
   el('report').hidden=true;
   el('status').className='bad';
@@ -224,7 +288,12 @@ function run(){
     const range=w.first===w.through?w.first:w.first+'–'+w.through;
     row('proof','Starts '+range+' s overlap ['+w.t+', '+w.end+'). Short by '+w.deficit.toLocaleString('en-US')+' B.');
   }
-  for(const s of p.spans)row('exact','['+s.start+', '+s.end+') · '+s.used+' B reserved · '+(p.capacity-s.used)+' B free');
+  for(const s of p.spans)row('exact','['+s.start+', '+s.end+') · '+s.used+' B reserved · '+((p.capacity-s.used)/p.page*p.page)+' B allocatable before the request');
+  text('limits','Allowed starts · '+p.from+' to '+(p.until-p.duration)+' s inclusive');
+  el('second').value=String(p.from);
+  el('inspect').onsubmit=e=>{e.preventDefault();inspect(p)};
+  el('second').oninput=()=>{el('jobs').hidden=true;text('finding','Press Inspect to check this start.')};
+  inspect(p);
   draw(p);el('report').hidden=false;
 }
 for(const [name,source] of Object.entries(samples)){

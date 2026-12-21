@@ -27,6 +27,12 @@ ask 0 120 30 7GiB
 
 The request needs 30 continuous seconds. Seconds 0–24 are blocked by prefill. The gap from 25 until 42 lasts just 17 seconds, so even a job starting at 25 would hit the next overload. The first valid start is 60. The job finishes at 90 with five seconds to spare before draft starts.
 
+### Inspect a specific start
+
+In **Busy GPU**, enter **25** under **Try a start time** and press **Inspect**. The job would run until 55. At second 42, model and eval together reserve 18 GiB. The new job needs 7 GiB, so the 24 GiB device is short by 1 GiB. Expand the list to see those two reservations. Try **60** to see a feasible start with 7 GiB still allocatable.
+
+The inspector reports the first conflicting second separately from the earliest peak. The capacity increase for a chosen start covers its worst shortage. The schedule’s minimum increase, shown only for exhausted windows, considers every legal start. The interval ledger counts whole pages available before the new request. A partial page cannot be allocated.
+
 ## Input contract
 
 - Use ASCII, one record per line. LF and CRLF work. Spaces and tabs separate fields. Blank lines and whole lines starting with # after trimming are ignored. No inline comments. Input is limited to 524,288 UTF-16 code units before normalization.
@@ -52,7 +58,7 @@ The six-second oracle enumerates all legal starts to check the minimum and tie r
 
 ## Verification and boundaries
 
-The test file loads the embedded engine directly. An independent oracle enumerates all 729 six-second traces over three loads, all six durations and four job sizes. For all 17,496 cases it compares earliest placement with a per-second scan and checks the complete rejected prefix, overlap witnesses and deficits. Other tests cover touching endpoints, rounding, input order, a huge horizon, invalid tokens, out-of-window overload and the 10,000-job cutoff. The oracle is exhaustive only over that finite grid.
+The test file loads the embedded engine directly. An independent oracle enumerates all 729 six-second traces over three loads, all six durations and four job sizes. For all 17,496 cases it compares earliest placement with a per-second scan and checks the complete rejected prefix, overlap witnesses and deficits. Other tests cover touching endpoints, rounding, input order, a huge horizon, invalid tokens, out-of-window overload and the 10,000-job cutoff. The inspector also checks all 61,236 legal starts in this grid against the independent per-second loads, including tied peaks, active-job totals and the first conflict. The oracle is exhaustive only over that finite grid.
 
 A second oracle checks 5,000 seeded ledgers with overlapping jobs, nonzero start times and partial last pages. It scans each possible second and verifies that each rejection certificate covers exactly the rejected starts. Boundary tests include a 524,288-character input, a 32-character job ID, all five binary memory units, and a later overload after an early feasible gap.
 
@@ -87,4 +93,4 @@ The proofs assume the load function and interval boundaries are correct. The Jav
 
 ## AI disclosure
 
-OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. The same tools helped build the independent certificate checker, chain proofs, relaxation tests, minimum-capacity calculation, Lean optimality proofs and independent capacity oracle. No earlier project source or private data was imported.
+OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. The same tools helped build the independent certificate checker, chain proofs, relaxation tests, minimum-capacity calculation, Lean optimality proofs independent capacity oracle and start-time inspector. No earlier project source or private data was imported.

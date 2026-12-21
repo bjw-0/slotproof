@@ -359,3 +359,54 @@ test('10,000 short valleys cannot hide the true two-second maximum',()=>{
   assert.equal(p.extra.start,19997n);
   assert.equal(p.extra.bytes,1n);
 });
+
+const inspectStart=vm.runInNewContext(engine+'\ninspectStart');
+test('inspect distinguishes first conflict from peak and respects release boundaries',()=>{
+  const p=plan('gpu 10B 1B\njob a 0 5 7B\njob b 5 7 9B\njob c 7 8 10B\nask 0 10 4 4B');
+  const r=inspectStart(p,'3');
+  assert.equal(r.firstConflict,3n);
+  assert.equal(r.at,5n);
+  assert.equal(r.headroom,-3n);
+  assert.equal(r.active.length,1);
+  assert.equal(r.active[0].id,'b');
+});
+
+test('inspect ignores a partial page and reports an oversized request without jobs',()=>{
+  const p=plan('gpu 11B 4B\nask 0 3 1 1B');
+  assert.equal(inspectStart(p,'2').available,4n);
+  const r=inspectStart(plan('gpu 11B 4B\nask 0 3 1 9B'),'0');
+  assert.equal(r.active.length,0);
+  assert.equal(r.headroom,-1n);
+  assert.equal(r.firstConflict,0n);
+});
+
+test('inspect accepts the final legal 30-digit start and rejects invalid tokens',()=>{
+  const t=10n**29n;
+  const p=plan(base+'ask '+t+' '+(t+7n)+' 2 4B');
+  assert.equal(inspectStart(p,String(t+5n)).end,t+7n);
+  for(const token of [String(t-1n),String(t+6n),'','+2','1e5','-1','02','1.0','４','3\n','1'.repeat(31),null,0])
+    assert.throws(()=>inspectStart(p,token),/Enter|Choose/);
+});
+
+test('inspect every legal start against the six-second oracle',()=>{
+  let checked=0;
+  for(let mask=0;mask<729;mask++){
+    const load=Array.from({length:6},(_,i)=>Math.floor(mask/3**i)%3*4);
+    const rows=load.map((n,i)=>n?'job j'+i+' '+i+' '+(i+1)+' '+n+'B':'').join('\n');
+    for(let d=1;d<=6;d++)for(const size of [2,4,6,10]){
+      const p=plan(base+rows+'\nask 0 6 '+d+' '+size+'B');
+      for(let s=0;s+d<=6;s++){
+        const window=load.slice(s,s+d), peak=Math.max(...window);
+        const first=window.findIndex(n=>n+size>8);
+        const r=inspectStart(p,String(s));
+        assert.equal(r.firstConflict,first<0?null:BigInt(s+first));
+        assert.equal(r.peak,BigInt(peak));
+        assert.equal(r.at,BigInt(s+window.indexOf(peak)));
+        assert.equal(r.available,BigInt(Math.max(0,8-peak-size)));
+        assert.equal(r.active.reduce((sum,j)=>sum+j.size,0n),r.peak);
+        checked++;
+      }
+    }
+  }
+  assert.equal(checked,61236);
+});
