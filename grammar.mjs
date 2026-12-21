@@ -2,78 +2,11 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import {reference} from './verify.mjs';
 
 const engine=readFileSync(new URL('index.html',import.meta.url),'utf8')
   .split('<script id="engine">')[1].split('</script>')[0];
 const parse=vm.runInNewContext(engine+'\nparse');
-function requireValid(ok){if(!ok)throw new SyntaxError('invalid ledger')}
-const digit=c=>c>='0' && c<='9';
-const letter=c=>c>='A' && c<='Z' || c>='a' && c<='z';
-function quantity(word,memory=false){
-  let n=0n,i=0;
-  for(const c of word){
-    if(!digit(c))break;
-    n=n*10n+BigInt(c.charCodeAt(0)-48);
-    i++;
-  }
-  requireValid(i>=1 && i<=30 && (i===1 || word[0]!=='0'));
-  if(!memory){requireValid(i===word.length);return n}
-  const exp=['B','KiB','MiB','GiB','TiB'].indexOf(word.slice(i));
-  requireValid(exp>=0 && n>0n);
-  return n*1024n**BigInt(exp);
-}
-function* records(text){
-  requireValid(typeof text==='string' && text.length<=524288);
-  let fields=[],word='';
-  for(let i=0;i<=text.length;i++){
-    let c=text[i]??'\n';
-    if(c==='\r'){c=text[++i];requireValid(c==='\n')}
-    if(c===' ' || c==='\t' || c==='\n'){
-      if(word)fields.push(word);
-      word='';
-      if(c==='\n'){
-        if(fields.length && !fields[0].startsWith('#'))yield fields;
-        fields=[];
-      }
-    }else{
-      requireValid(c>='!' && c<='~');
-      word+=c;
-    }
-  }
-}
-function reference(text){
-  const rows=records(text);
-  const header=rows.next().value;
-  requireValid(header?.length===3 && header[0]==='gpu');
-  const capacity=quantity(header[1],true),page=quantity(header[2],true);
-  requireValid(page<=capacity && page.toString(2).lastIndexOf('1')===0);
-  const allocate=word=>{
-    const n=quantity(word,true);
-    return n+(page-n%page)%page;
-  };
-  const jobs=new Map();
-  let request;
-  for(const row of rows){
-    requireValid(row.length===5);
-    const [tag,a,b,c,d]=row;
-    const size=allocate(d);
-    if(tag==='ask'){
-      requireValid(!request);
-      const from=quantity(a),until=quantity(b),duration=quantity(c);
-      requireValid(duration>0n && duration<=until-from);
-      request={from,until,duration,size};
-    }else{
-      requireValid(tag==='job' && jobs.size<10000 && !jobs.has(a));
-      requireValid(a.length<=32 && letter(a[0]));
-      for(const ch of a)requireValid(letter(ch)||digit(ch)||ch==='_'||ch==='-');
-      const start=quantity(b),end=quantity(c);
-      requireValid(start<end);
-      jobs.set(a,{id:a,start,end,size});
-    }
-  }
-  requireValid(request);
-  return {capacity,page,jobs:[...jobs.values()],...request};
-}
 
 let total=0,accepted=0;
 function compare(text){

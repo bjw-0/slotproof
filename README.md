@@ -8,6 +8,18 @@ When can a new GPU job run without exhausting memory? Slotproof shows the first 
 
 Download [index.html](index.html) as a raw file and open it in a modern browser with BigInt support. That file is the entire build. Choose one of three examples, or paste a ledger and press **Check schedule**.
 
+## Verify a downloaded result
+
+1. Choose **One byte over** and click **Download certificate**. The file includes the full input, including comments. Review it before sharing.
+2. Put the downloaded file beside [verify.mjs](verify.mjs) and run `node verify.mjs slotproof.json` with Node 22 or 24. These two files suffice. Expect an earliest start of 0 seconds and a minimum increase of 2,097,152 bytes.
+3. Change the quoted extra byte count to 2097153. The checker rejects it because one byte less works. Restore the answer in the app to export a fresh copy.
+
+When checking someone else's result, supply your own input with `node verify.mjs slotproof.json original.txt`. This compares the full ledger including comments, spaces and trailing newlines, allowing LF and CRLF to match. Without that file the result applies only to the embedded ledger. A certificate establishes a scheduling claim, not who created it.
+
+The format is compact JSON in the exact field order `format`, `ledger`, `start`, `extra`, `intervals`, optionally followed by one LF. Version `slotproof/1` uses decimal strings throughout. Each interval contains its exclusive end and occupied bytes. The first begins at FROM and each subsequent one begins at the previous end. Duplicate keys, unknown fields and noncanonical encodings fail validation.
+
+The standalone checker uses a separate character reader and sorted event list. It checks all existing reservations for overload, matches every interval boundary and load, then scans forbidden starts. A blocking interval [a,b) excludes integer starts from a − duration + 1 through b − 1. The first uncovered start must match the claim. For positive extra capacity, reducing it by one byte must leave no legal start. Sorting costs O(n log n), with O(n) additional storage. The checker never imports the app or runs certificate content.
+
 ## Run everything
 
 From the checkout root on Linux x86-64, run
@@ -18,7 +30,7 @@ bash check.sh
 
 Use Node.js 22 or 24 with npm, Bash, curl, GNU tar, sha256sum, zstd and a system capable of running headless Chromium. Allow network access and about 3 GiB of free space in the user cache. The script uses Lean 4.19.0 on PATH when available. Otherwise it downloads that release from GitHub and verifies the archive digest. It installs locked browser test dependencies in a temporary directory, runs the app offline and removes that directory on exit. Set `XDG_CACHE_HOME` to select another cache location or `CHROME_BIN` to select a local Chromium executable.
 
-The five stages run the test suite with coverage, compare the parser to an independent reader, inject faults, check the Lean file with generated examples and exercise the browser. The first failing stage stops the script. No account or hosted runner is needed.
+The five stages run the test suite with coverage, compare the parser to an independent reader and test certificates, inject faults, check the Lean file with generated examples and exercise the browser. The first failing stage stops the script. No account or hosted runner is needed.
 
 For a quick offline check with only Node.js, run
 
@@ -31,6 +43,7 @@ node --test test.mjs
 | Command | What it checks |
 | --- | --- |
 | `node coverage.mjs` | Runs the suite and checks that V8 recorded both embedded logic scripts, with no unexecuted ranges. |
+| `node --test certificate.test.mjs` | Checks 972 schedules against brute force, malformed and altered certificates, and a 20,000-interval trace. |
 | `node mutations.mjs` | Introduces 10 planner faults and 14 verifier faults in disposable copies. |
 | `node bridge.mjs` | Uses Lean 4.19.0 on PATH to check the theorems and 163 concrete JavaScript results. |
 
@@ -112,7 +125,7 @@ A second oracle checks 5,000 seeded ledgers with overlapping jobs, nonzero start
 
 For horizons near 10^30 seconds, a separate checker recomputes loads at job boundaries without using the scheduler’s event deltas. Tests deliberately corrupt a certificate to check for gaps, incorrect deficits, missing overlaps and an unsafe winner. A stress case checks 10,000 individual rejections before the first success.
 
-Slotproof models one device with fungible pages, fixed sizes and no preemption. It does not predict allocator fragmentation, bandwidth, runtime variation, real GPU state or compute concurrency. The automated suite covers the engine. UI examples were exercised separately in Chromium.
+Slotproof models one device with fungible pages, fixed sizes and no preemption. It does not predict allocator fragmentation, bandwidth, runtime variation, real GPU state or compute concurrency. The Chromium tests also download actual certificates, run the standalone checker and confirm that adding one byte causes rejection.
 
 ## Optional Lean verification
 
@@ -133,7 +146,7 @@ The minimum-capacity proofs add seven results.
 - `shiftLeft` proves that a feasible job can start at the beginning of its constant-load span.
 - `pickSpec`, `betterTrans` and `scanSpec` prove that a scan minimizes the cost and chooses the earliest start among ties.
 - `minimumCapacity` combines these results. Given legal boundaries covering all allowed starts, no smaller increase works anywhere and no equally cheap start comes earlier.
-- `discardDominated` justifies removing a lower or equal deficit when a later interval has entered the window. It proves one queue operation, leaving array indexing and the full queue invariant to testing.
+- `discardDominated` justifies removing a lower or equal deficit when a later interval has entered the window. The queue proofs below extend this local result.
 
 The verifier adds `oneByteCertificate`. Given a feasible claim, exclusion of earlier starts and failure everywhere at one byte less for a positive increase, it proves optimality and the earliest tie.
 
@@ -167,4 +180,4 @@ The general proofs cover mathematical definitions. The examples connect those de
 
 ## AI disclosure
 
-OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. The same tools helped build the independent certificate checker, chain proofs, relaxation tests, minimum-capacity calculation, Lean optimality proofs, independent capacity oracle, start-time inspector, claim verifier, coverage audit, mutation audit and JavaScript-to-Lean checks, counter, interval, queue and decimal proofs, grammar comparisons, browser tests and local runner. No earlier project source or private data was imported.
+OpenAI ChatGPT and Codex were used extensively to design the scheduling algorithm, implement the interface, draft this documentation, author and run tests, develop and check the Lean lemmas, and diagnose a test that compared raw input order instead of decisions. The same tools helped build the independent certificate checker, chain proofs, relaxation tests, minimum-capacity calculation, Lean optimality proofs, independent capacity oracle, start-time inspector, claim verifier, coverage audit, mutation audit and JavaScript-to-Lean checks, counter, interval, queue and decimal proofs, grammar comparisons, browser tests, local runner, certificate export and standalone checker. No earlier project source or private data was imported.

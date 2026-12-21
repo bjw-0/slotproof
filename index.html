@@ -155,6 +155,17 @@ function plan(source) {
   return {...p,peak,spans,proof,best,extra};
 }
 </script>
+<script id="certificate">
+'use strict';
+function certificate(ledger,p){
+  return JSON.stringify({
+    format:'slotproof/1',ledger,
+    start:String(p.best??p.extra.start),
+    extra:String(p.extra?.bytes??0n),
+    intervals:p.spans.map(s=>[String(s.end),String(s.used)])
+  })+'\n';
+}
+</script>
 <script id="verifier">
 'use strict';
 // Slotproof.advance in Lean. A blocked span resets the unfinished run.
@@ -264,6 +275,11 @@ code{background:#edf1eb;padding:2px}footer{font-size:13px;color:#516869}
 #claim button[type=submit]{background:#17373c;color:white}
 #verdict{padding:9px;border-radius:6px;background:#f4f4ed}
 #verdict.pass{background:#e8f5c4}#verdict.fail{background:#ffe6d9;color:#802b18}
+#export{margin:12px 0;font-size:14px;overflow-wrap:anywhere}
+#export button{background:#17373c;color:white;margin-bottom:6px}
+#export button:disabled{opacity:.5;cursor:default}
+#export code{display:block}
+:focus-visible{outline:3px solid #b44e16;outline-offset:3px}
 </style></head><body>
 <header><strong>▥ &nbsp;Slotproof</strong><small>Single GPU &nbsp; / &nbsp; Offline</small></header>
 <h1>When will this job fit?</h1>
@@ -294,6 +310,11 @@ The request must finish by <em>until</em>.</details>
 </form>
 <div role="status" id="verdict"></div>
 </details>
+<div id="export">
+<button id="save" type="button" aria-describedby="privacy" disabled>Download certificate</button>
+<div id="privacy">Includes the full ledger and comments. Check locally with</div>
+<code>node verify.mjs slotproof.json</code>
+</div>
 <canvas width="1200" height="336" id="plot" role="img" aria-label="Existing and proposed memory use over time"></canvas>
 <div id="times"><span id="from"></span><span id="until"></span></div>
 <div class="legend"><span><i style="background:#246862"></i>Reserved</span>
@@ -368,10 +389,20 @@ function inspect(p){
 // Tie the check to this ledger and discard stale verdicts on every edit.
 function bindChallenge(source,p){
   const start=el('claimStart'), extra=el('claimExtra'), verdict=el('verdict');
+  const save=el('save');
+  save.onclick=()=>{
+    const file=new Blob([certificate(source,p)],{type:'application/json'});
+    const link=document.createElement('a');
+    link.href=URL.createObjectURL(file);
+    link.download='slotproof.json';
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+  };
   function verify(){
     let result;
     try{result=checkClaim(parse(source),start.value,extra.value)}
     catch(e){result={ok:false,reason:e.message}}
+    save.disabled=!result.ok;
     verdict.className=result.ok?'pass':'fail';
     el('badge').className=verdict.className;
     text('badge',result.ok?'Verified':'Rejected');
@@ -386,6 +417,7 @@ function bindChallenge(source,p){
   el('claim').onsubmit=e=>{e.preventDefault();verify()};
   el('claim').oninput=()=>{
     el('badge').className=verdict.className='';
+    save.disabled=true;
     text('badge','Edited');
     verdict.textContent='Edited · Verify this claim.';
   };
@@ -393,6 +425,7 @@ function bindChallenge(source,p){
   restore();
 }
 function run(){
+  el('save').disabled=true;
   el('report').hidden=true;
   el('status').className='bad';
   let p;
@@ -429,6 +462,7 @@ for(const [name,source] of Object.entries(samples)){
 }
 el('run').onclick=run;
 el('input').oninput=()=>{
+  el('save').disabled=true;
   el('report').hidden=true;text('status','Edited');text('answer','Check the updated schedule.');
 };
 el('examples').firstChild.click();

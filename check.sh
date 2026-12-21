@@ -16,6 +16,7 @@ echo '1/5  Engine, verifier and V8 coverage'
 node coverage.mjs
 echo '2/5  Independent input grammar'
 node grammar.mjs
+node --test certificate.test.mjs
 echo '3/5  Mutation tests'
 node mutations.mjs
 

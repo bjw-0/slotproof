@@ -1,5 +1,8 @@
 // Run only the local single-file app. The runner installs tools in a scratch directory.
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {dirname,join} from 'node:path';
+import {readFileSync,writeFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {chromium} from 'playwright-core';
 import shell from '@sparticuz/chromium';
@@ -27,6 +30,26 @@ async function exercise(width){
     const pixels=canvas.getContext('2d').getImageData(0,0,width,height).data;
     return canvas.clientWidth>0 && new Set(new Uint32Array(pixels.buffer)).size>3;
   }));
+  const save=button('Download certificate');
+  async function checkDownload(){
+    const pending=page.waitForEvent('download');
+    await save.click();
+    const download=await pending;
+    assert.equal(download.suggestedFilename(),'slotproof.json');
+    const file=await download.path();
+    const original=file+'.txt';
+    writeFileSync(original,await field('Reservation ledger').inputValue());
+    const cli=join(dirname(process.argv[2]),'verify.mjs');
+    const run=()=>spawnSync(process.execPath,[cli,file,original],{encoding:'utf8'});
+    const result=run();
+    assert.equal(result.status,0,result.stderr);
+    assert.match(result.stdout,/Original matches/);
+    const altered=JSON.parse(readFileSync(file,'utf8'));
+    altered.extra=String(BigInt(altered.extra)+1n);
+    writeFileSync(file,JSON.stringify(altered));
+    assert.equal(run().status,1);
+  }
+  await checkDownload();
   const second=field('Try a start time in seconds');
   await second.fill('25');
   await second.press('Enter');
@@ -47,6 +70,7 @@ async function exercise(width){
     await extra.fill(b);
     assert.equal(await text('badge'),'Edited');
     assert.match(await text('verdict'),/Edited/);
+    assert.ok(await save.isDisabled());
     await extra.press('Enter');
     return text('verdict');
   }
@@ -57,7 +81,9 @@ async function exercise(width){
   await button('One byte over').click();
   assert.match(await text('verdict'),/One byte less fails/);
   assert.match(await verify('0','2097153'),/One byte less already works/);
+  assert.ok(await save.isDisabled());
   await button('Restore answer').click();
+  await checkDownload();
   assert.equal(await text('badge'),'Verified');
   const ledger=field('Reservation ledger');
   async function schedule(source){
